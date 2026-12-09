@@ -6,6 +6,28 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		4E2DC9BA30BFF70700371481 /* 808-rim_G#_minor.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B330BFF70700371481 /* 808-rim_G#_minor.wav */; };
+		4E2DC9BB30BFF70700371481 /* trap-snare-low.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B530BFF70700371481 /* trap-snare-low.wav */; };
+		4E2DC9BC30BFF70700371481 /* 808-snare-low-short_C_minor.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B430BFF70700371481 /* 808-snare-low-short_C_minor.wav */; };
+		4E2DC9BD30BFF70700371481 /* wood-rim_G_minor.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B830BFF70700371481 /* wood-rim_G_minor.wav */; };
+		4E2DC9BE30BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B730BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav */; };
+		4E2DC9BF30BFF70700371481 /* uicideboy-type-snare-low.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9B630BFF70700371481 /* uicideboy-type-snare-low.wav */; };
+		4E2DC9CC30BFF71600371481 /* u_d4gn9nspox-kick-basic-476019.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C730BFF71600371481 /* u_d4gn9nspox-kick-basic-476019.mp3 */; };
+		4E2DC9CD30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9CA30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 */; };
+		4E2DC9CE30BFF71600371481 /* mrstokes302-808-bass-drum-mrstokes302-421219.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C430BFF71600371481 /* mrstokes302-808-bass-drum-mrstokes302-421219.mp3 */; };
+		4E2DC9CF30BFF71600371481 /* trap-bass-808-kick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C530BFF71600371481 /* trap-bass-808-kick.wav */; };
+		4E2DC9D030BFF71600371481 /* 808-kick-bass-trap_A_minor.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C030BFF71600371481 /* 808-kick-bass-trap_A_minor.wav */; };
+		4E2DC9D130BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C930BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 */; };
+		4E2DC9D230BFF71600371481 /* crushed-808-bass_C.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C130BFF71600371481 /* crushed-808-bass_C.wav */; };
+		4E2DC9D330BFF71600371481 /* mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C330BFF71600371481 /* mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3 */; };
+		4E2DC9D430BFF71600371481 /* trap-kick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C630BFF71600371481 /* trap-kick.wav */; };
+		4E2DC9D530BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C830BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 */; };
+		4E2DC9D630BFF71600371481 /* hard-ashtray-kick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C230BFF71600371481 /* hard-ashtray-kick.wav */; };
+		4E9EBEBD30C73A0E00792A57 /* RMC136_Start up_1.mov in Resources */ = {isa = PBXBuildFile; fileRef = 4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */; };
+		4E9EBEBE30C73A0E00792A57 /* PAd_2.MP4 in Resources */ = {isa = PBXBuildFile; fileRef = 4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		4E2DC91430BE8E8300371481 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -27,6 +49,25 @@
 		4E2DC90330BE8E7B00371481 /* App 2.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "App 2.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E2DC91330BE8E8300371481 /* App 2Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App 2Tests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4E2DC91D30BE8E8300371481 /* App 2UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "App 2UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		4E2DC9B330BFF70700371481 /* 808-rim_G#_minor.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "808-rim_G#_minor.wav"; sourceTree = "<group>"; };
+		4E2DC9B430BFF70700371481 /* 808-snare-low-short_C_minor.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "808-snare-low-short_C_minor.wav"; sourceTree = "<group>"; };
+		4E2DC9B530BFF70700371481 /* trap-snare-low.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "trap-snare-low.wav"; sourceTree = "<group>"; };
+		4E2DC9B630BFF70700371481 /* uicideboy-type-snare-low.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "uicideboy-type-snare-low.wav"; sourceTree = "<group>"; };
+		4E2DC9B730BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "uptempo-snare-rim-thin-shot_97bpm_D#.wav"; sourceTree = "<group>"; };
+		4E2DC9B830BFF70700371481 /* wood-rim_G_minor.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "wood-rim_G_minor.wav"; sourceTree = "<group>"; };
+		4E2DC9C030BFF71600371481 /* 808-kick-bass-trap_A_minor.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "808-kick-bass-trap_A_minor.wav"; sourceTree = "<group>"; };
+		4E2DC9C130BFF71600371481 /* crushed-808-bass_C.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "crushed-808-bass_C.wav"; sourceTree = "<group>"; };
+		4E2DC9C230BFF71600371481 /* hard-ashtray-kick.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "hard-ashtray-kick.wav"; sourceTree = "<group>"; };
+		4E2DC9C330BFF71600371481 /* mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3"; sourceTree = "<group>"; };
+		4E2DC9C430BFF71600371481 /* mrstokes302-808-bass-drum-mrstokes302-421219.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "mrstokes302-808-bass-drum-mrstokes302-421219.mp3"; sourceTree = "<group>"; };
+		4E2DC9C530BFF71600371481 /* trap-bass-808-kick.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "trap-bass-808-kick.wav"; sourceTree = "<group>"; };
+		4E2DC9C630BFF71600371481 /* trap-kick.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "trap-kick.wav"; sourceTree = "<group>"; };
+		4E2DC9C730BFF71600371481 /* u_d4gn9nspox-kick-basic-476019.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "u_d4gn9nspox-kick-basic-476019.mp3"; sourceTree = "<group>"; };
+		4E2DC9C830BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "u_id15birb4y-deep-kick-397047.mp3"; sourceTree = "<group>"; };
+		4E2DC9C930BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "u_mbgl0qvodl-808-evil-303888.mp3"; sourceTree = "<group>"; };
+		4E2DC9CA30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "van_wiese-808-kick-sample-9192.mp3"; sourceTree = "<group>"; };
+		4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = "RMC136_Start up_1.mov"; sourceTree = "<group>"; };
+		4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = PAd_2.MP4; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +116,12 @@
 		4E2DC8FA30BE8E7B00371481 = {
 			isa = PBXGroup;
 			children = (
+				4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */,
+				4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */,
+				4E2DC9E030BFF80100371481 /* Kick */,
+				4E2DC9E130BFF80100371481 /* Bass */,
+				4E2DC9E230BFF80100371481 /* Snare */,
+				4E2DC9E330BFF80100371481 /* Rim */,
 				4E2DC90530BE8E7B00371481 /* App 2 */,
 				4E2DC91630BE8E8300371481 /* App 2Tests */,
 				4E2DC92030BE8E8300371481 /* App 2UITests */,
@@ -90,6 +137,51 @@
 				4E2DC91D30BE8E8300371481 /* App 2UITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		4E2DC9E030BFF80100371481 /* Kick */ = {
+			isa = PBXGroup;
+			children = (
+				4E2DC9C230BFF71600371481 /* hard-ashtray-kick.wav */,
+				4E2DC9C630BFF71600371481 /* trap-kick.wav */,
+				4E2DC9C730BFF71600371481 /* u_d4gn9nspox-kick-basic-476019.mp3 */,
+				4E2DC9C830BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 */,
+				4E2DC9CA30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 */,
+			);
+			path = Kick;
+			sourceTree = "<group>";
+		};
+		4E2DC9E130BFF80100371481 /* Bass */ = {
+			isa = PBXGroup;
+			children = (
+				4E2DC9C030BFF71600371481 /* 808-kick-bass-trap_A_minor.wav */,
+				4E2DC9C130BFF71600371481 /* crushed-808-bass_C.wav */,
+				4E2DC9C330BFF71600371481 /* mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3 */,
+				4E2DC9C430BFF71600371481 /* mrstokes302-808-bass-drum-mrstokes302-421219.mp3 */,
+				4E2DC9C530BFF71600371481 /* trap-bass-808-kick.wav */,
+				4E2DC9C930BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 */,
+			);
+			path = Bass;
+			sourceTree = "<group>";
+		};
+		4E2DC9E230BFF80100371481 /* Snare */ = {
+			isa = PBXGroup;
+			children = (
+				4E2DC9B430BFF70700371481 /* 808-snare-low-short_C_minor.wav */,
+				4E2DC9B530BFF70700371481 /* trap-snare-low.wav */,
+				4E2DC9B630BFF70700371481 /* uicideboy-type-snare-low.wav */,
+			);
+			path = Snare;
+			sourceTree = "<group>";
+		};
+		4E2DC9E330BFF80100371481 /* Rim */ = {
+			isa = PBXGroup;
+			children = (
+				4E2DC9B330BFF70700371481 /* 808-rim_G#_minor.wav */,
+				4E2DC9B730BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav */,
+				4E2DC9B830BFF70700371481 /* wood-rim_G_minor.wav */,
+			);
+			path = Rim;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -212,6 +304,25 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4E2DC9CC30BFF71600371481 /* u_d4gn9nspox-kick-basic-476019.mp3 in Resources */,
+				4E2DC9CD30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 in Resources */,
+				4E2DC9CE30BFF71600371481 /* mrstokes302-808-bass-drum-mrstokes302-421219.mp3 in Resources */,
+				4E2DC9CF30BFF71600371481 /* trap-bass-808-kick.wav in Resources */,
+				4E2DC9D030BFF71600371481 /* 808-kick-bass-trap_A_minor.wav in Resources */,
+				4E2DC9D130BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 in Resources */,
+				4E2DC9D230BFF71600371481 /* crushed-808-bass_C.wav in Resources */,
+				4E2DC9D330BFF71600371481 /* mrstokes302-808-bass-drum-2-mrstokes302-431735.mp3 in Resources */,
+				4E2DC9D430BFF71600371481 /* trap-kick.wav in Resources */,
+				4E2DC9D530BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 in Resources */,
+				4E2DC9D630BFF71600371481 /* hard-ashtray-kick.wav in Resources */,
+				4E2DC9BA30BFF70700371481 /* 808-rim_G#_minor.wav in Resources */,
+				4E2DC9BB30BFF70700371481 /* trap-snare-low.wav in Resources */,
+				4E2DC9BC30BFF70700371481 /* 808-snare-low-short_C_minor.wav in Resources */,
+				4E2DC9BD30BFF70700371481 /* wood-rim_G_minor.wav in Resources */,
+				4E2DC9BE30BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav in Resources */,
+				4E9EBEBD30C73A0E00792A57 /* RMC136_Start up_1.mov in Resources */,
+				4E9EBEBE30C73A0E00792A57 /* PAd_2.MP4 in Resources */,
+				4E2DC9BF30BFF70700371481 /* uicideboy-type-snare-low.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -398,12 +509,16 @@
 				DEVELOPMENT_ASSET_PATHS = "\"App 2/Preview Content\"";
 				DEVELOPMENT_TEAM = 374LRP6YMJ;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = "._*";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "RM Music Coach uses the camera for 90-day freestyle pages.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "RM Music Coach meters and records vocal takes in the booth.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -427,12 +542,16 @@
 				DEVELOPMENT_ASSET_PATHS = "\"App 2/Preview Content\"";
 				DEVELOPMENT_TEAM = 374LRP6YMJ;
 				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = "._*";
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSCameraUsageDescription = "RM Music Coach uses the camera for 90-day freestyle pages.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "RM Music Coach meters and records vocal takes in the booth.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

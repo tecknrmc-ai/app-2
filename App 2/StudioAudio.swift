@@ -1,0 +1,1219 @@
+import AVFoundation
+import AudioToolbox
+import Foundation
+
+/// One AVAudioEngine for the booth. Drum buffers are built once.
+/// The input tap only stores the latest peak, so the UI can poll at 12 Hz.
+final class StudioAudio {
+    private let engine = AVAudioEngine()
+    private let beatMixer = AVAudioMixerNode()
+    private let kickNode = AVAudioPlayerNode()
+    private let snareNode = AVAudioPlayerNode()
+    private let hatNode = AVAudioPlayerNode()
+    private let clickNode = AVAudioPlayerNode()
+    private let clickMixer = AVAudioMixerNode()
+    private let vocalMixer = AVAudioMixerNode()
+    private let vocalPlayer = AVAudioPlayerNode()
+    private let timePitch = AVAudioUnitTimePitch()
+    private let plate = AVAudioUnitReverb()
+    private let nodes: [AVAudioPlayerNode]
+    private var format: AVAudioFormat?
+    private var kick = [String: AVAudioPCMBuffer]()
+    private var snare: AVAudioPCMBuffer?
+    private var hat: AVAudioPCMBuffer?
+    private var clickDown: AVAudioPCMBuffer?
+    private var clickUp: AVAudioPCMBuffer?
+    private var timer: Timer?
+    private var step = 0
+    private var prepared = false
+    private var patternLive = false
+    private var inputLive = false
+    private var tapTicks = 0
+    private let lock = NSLock()
+    private var peakDb = -60.0
+    private var rmsDb = -60.0
+    private var detectedHz = 0.0
+    private var writer: AVAudioFile?
+    private var writerURL: URL?
+    private var recordStarted: Date?
+    private var filePlayer: AVAudioPlayer?
+    private var fileGain: Float = 1
+    private var filePan: Float = 0
+    private var masterLinear: Float = 1
+    private var fileVoices: [(id: String, player: AVAudioPlayer, start: TimeInterval, gain: Float, pan: Float)] = []
+    private var clipStops: [Timer] = []
+    private var appliedCents: Float = 0
+    private var recordTuned = false
+    private var vocalFileLive = false
+    private var stripPlayers: [(id: String, player: AVAudioPlayerNode, mixer: AVAudioMixerNode)] = []
+    private var clickTimer: Timer?
+    private var clickAnchorHost: UInt64?
+    private var clickAnchorBeat = 0.0
+    private var clickArmedBPM = 0
+    private var clickWatchPlayhead: Double?
+    private var clickWatchPlaying = false
+    private var lastScheduledBeat = -999999
+    private var suspended = false
+    private let padMixer = AVAudioMixerNode()
+    private var padPlayers: [AVAudioPlayerNode] = []
+    private var padBoosts: [AVAudioUnitEQ] = []
+    private let pianoMixer = AVAudioMixerNode()
+    private let pianoEQ = AVAudioUnitEQ(numberOfBands: 1)
+    private let pianoPlate = AVAudioUnitReverb()
+    private var padKits: [AVAudioPCMBuffer] = []
+    private var pianoPlayers: [AVAudioPlayerNode] = []
+    private let pianoSampler = AVAudioUnitSampler()
+    private var activeBank: String?
+    private var bankHold: [Int: UUID] = [:]
+    private var pianoCursor = 0
+    private var pianoCache: [String: AVAudioPCMBuffer] = [:]
+
+    var onStep: ((Int) -> Void)?
+    var pattern = "trap"
+    var clickOn = true
+    var clickGain: Float = 0.8
+    var bpm = 142
+
+    init() {
+        nodes = [kickNode, snareNode, hatNode]
+    }
+
+    func prepareIfNeeded() {
+        guard !prepared else { return }
+        let running = engine.isRunning
+        if running { engine.pause() }
+        let mono = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)
+        guard let mono else { return }
+        format = mono
+        kick["trap"] = Self.kick(mono, start: 132)
+        kick["westcoast"] = Self.kick(mono, start: 155)
+        kick["drill"] = Self.kick(mono, start: 118)
+        snare = Self.noise(mono, seconds: 0.11, amp: 0.55)
+        hat = Self.noise(mono, seconds: 0.03, amp: 0.22)
+        clickDown = Self.blip(mono, frequency: 1760, amp: 0.72)
+        clickUp = Self.blip(mono, frequency: 1175, amp: 0.28)
+        engine.attach(beatMixer)
+        engine.attach(clickMixer)
+        engine.attach(clickNode)
+        for node in nodes {
+            engine.attach(node)
+            engine.connect(node, to: beatMixer, format: mono)
+        }
+        engine.connect(beatMixer, to: engine.mainMixerNode, format: mono)
+        engine.connect(clickNode, to: clickMixer, format: mono)
+        engine.connect(clickMixer, to: engine.mainMixerNode, format: mono)
+        attachVocalChain(format: mono)
+        engine.attach(padMixer)
+        engine.connect(padMixer, to: engine.mainMixerNode, format: mono)
+        padKits = Self.padKit(mono)
+        for _ in 0..<8 {
+            let node = AVAudioPlayerNode()
+            let boost = Self.makePadBoost()
+            padPlayers.append(node)
+            padBoosts.append(boost)
+            engine.attach(node)
+            engine.attach(boost)
+            engine.connect(node, to: boost, format: mono)
+            engine.connect(boost, to: padMixer, format: mono)
+        }
+        for _ in 0..<8 {
+            let node = AVAudioPlayerNode()
+            pianoPlayers.append(node)
+            engine.attach(node)
+        }
+        engine.attach(pianoSampler)
+        wirePiano(format: mono)
+        engine.prepare()
+        prepared = true
+        if running { try? engine.start() }
+    }
+
+    /// Keeps the metronome on the quarter-note grid of `bpm`. While transport is running, a seek or loop re-locks it to the playhead.
+    func setClick(on: Bool, gain: Double, bpm: Int, playhead: Double, playing: Bool) {
+        prepareIfNeeded()
+        let gain = Float(max(0, min(1, gain)))
+        clickGain = gain
+        clickNode.volume = 1
+        guard on, playing else {
+            clickOn = false
+            transportClick = false
+            clickMixer.outputVolume = 0
+            silenceClick()
+            return
+        }
+        clickMixer.outputVolume = gain
+        let becameOn = !clickOn
+        clickOn = true
+        transportClick = true
+        self.bpm = max(1, bpm)
+        startEngine()
+        let beat = (playhead - 1) * 4
+        let step = (Double(self.bpm) / 60.0 / 4.0) / 30.0
+        let jumped = clickWatchPlayhead.map { abs((playhead - $0) - step) > 0.45 } ?? true
+        if becameOn || clickAnchorHost == nil || clickArmedBPM != self.bpm || playing != clickWatchPlaying || (playing && jumped) {
+            reanchorClick(beat: beat)
+        }
+        clickWatchPlayhead = playhead
+        clickWatchPlaying = playing
+        scheduleUpcomingClicks()
+    }
+
+    private func reanchorClick(beat: Double) {
+        clickNode.stop()
+        clickNode.play()
+        clickAnchorHost = mach_absolute_time()
+        clickAnchorBeat = beat
+        clickArmedBPM = bpm
+        clickQuarterIndex = max(0, Int(floor(beat)))
+        clickBeatNow = beat
+        clickLead = 0
+        lastScheduledBeat = clickQuarterIndex - 1
+    }
+
+    private func silenceClick() {
+        clickTimer?.invalidate()
+        clickTimer = nil
+        if prepared { clickNode.stop() }
+        clickAnchorHost = nil
+        clickWatchPlayhead = nil
+        lastScheduledBeat = -999999
+    }
+
+    /// Quarter-note index of the running click. Beat 1 of every bar is `index % 4 == 0`.
+    private(set) var clickQuarterIndex: Int = 0
+    private(set) var clickBeatNow: Double = 0
+    private(set) var transportClick = false
+    /// Same offset on every click, so the first beat does not pull the next beat early.
+    private var clickLead: Double = 0
+
+    private func scheduleUpcomingClicks() {
+        guard clickOn, let anchorHost = clickAnchorHost, let down = clickDown, let up = clickUp else { return }
+        if !clickNode.isPlaying { clickNode.play() }
+        let spb = 60.0 / Double(max(bpm, 1))
+        let elapsed = hostSeconds(mach_absolute_time()) - hostSeconds(anchorHost)
+        let beatNow = clickAnchorBeat + elapsed / spb
+        clickBeatNow = beatNow
+        clickQuarterIndex = max(0, Int(floor(beatNow + 0.001)))
+        let due = (Double(clickQuarterIndex) - clickAnchorBeat) * spb - elapsed
+        if lastScheduledBeat < clickQuarterIndex, due < 0.012 {
+            clickLead = 0.012 - due
+        }
+        var index = clickQuarterIndex
+        let horizon = beatNow + 2
+        while Double(index) < horizon {
+            if index >= 0, index > lastScheduledBeat {
+                let delay = (Double(index) - clickAnchorBeat) * spb - elapsed + clickLead
+                if delay >= 0.004 {
+                    let buffer = index % 4 == 0 ? down : up
+                    clickNode.scheduleBuffer(buffer, at: hostTime(after: delay), options: [], completionHandler: nil)
+                    lastScheduledBeat = index
+                }
+            }
+            index += 1
+        }
+    }
+
+    private func hostSeconds(_ ticks: UInt64) -> Double {
+        var scale = mach_timebase_info_data_t()
+        mach_timebase_info(&scale)
+        return Double(ticks) * Double(scale.numer) / Double(scale.denom) / 1_000_000_000
+    }
+
+    /// Moves the live vocal toward the scale note. Retune time is how fast the pitch catches.
+    func chasePitch(sourceHz: Double, targetHz: Double, retuneMs: Int, formant: Int, reverb: Double, enabled: Bool, monitor: Bool, strength: Double = 1) {
+        prepareIfNeeded()
+        let amount = Float(max(0, min(1, strength)))
+        let desired: Float
+        if enabled, amount > 0.01, sourceHz > 55, targetHz > 55 {
+            let raw = 1200 * log2(targetHz / sourceHz)
+            desired = Float(max(-800, min(800, raw))) * amount
+        } else {
+            desired = 0
+        }
+        let follow = retuneMs <= 1 ? 1 : Float(min(1, (1.0 / 30.0) / (Double(retuneMs) / 1000.0)))
+        appliedCents += (desired - appliedCents) * follow
+        if abs(appliedCents) < 1 { appliedCents = 0 }
+        timePitch.pitch = enabled ? appliedCents : 0
+        timePitch.overlap = max(3, min(32, 8 + Float(formant) * 1.5))
+        plate.wetDryMix = Float(max(0, min(100, reverb)))
+    }
+
+    func setMonitorGain(drive: Double, pad: Bool, open: Bool) {
+        let padDb = pad ? -12.0 : 0
+        let driveDb = (drive - 28) * 0.35
+        let level = Float(min(1.4, CoachFormat.linear(db: driveDb + padDb)))
+        if !vocalFileLive {
+            vocalMixer.outputVolume = open ? level : 0
+        }
+    }
+
+    struct StripVoice {
+        var id: String
+        var url: URL
+        var delay: Double
+        var offset: Double
+        var length: Double
+        var volume: Float
+        var pan: Float
+        var loops: Bool = false
+    }
+
+    @discardableResult
+    func playStrips(_ voices: [StripVoice]) -> Int {
+        prepareIfNeeded()
+        stopPattern()
+        stopFile()
+        clearStrips()
+        activatePlaybackSession()
+        var armed: [(StripVoice, AVAudioPlayer)] = []
+        for voice in voices {
+            guard let player = try? AVAudioPlayer(contentsOf: voice.url), player.duration > 0.05 else { continue }
+            player.volume = min(1, voice.volume)
+            player.pan = max(-1, min(1, voice.pan))
+            player.isMeteringEnabled = true
+            player.prepareToPlay()
+            if voice.offset > 0.05, voice.offset < player.duration {
+                player.currentTime = voice.offset
+            }
+            armed.append((voice, player))
+        }
+        guard let clock = armed.first?.1.deviceCurrentTime else { return 0 }
+        let lead = 0.06
+        let start = clock + lead
+        for (voice, player) in armed {
+            let when = start + max(0, voice.delay)
+            player.volume = heard(voice.volume)
+            player.pan = max(-1, min(1, voice.pan))
+            player.numberOfLoops = voice.loops ? -1 : 0
+            player.play(atTime: when)
+            fileVoices.append((voice.id, player, when, voice.volume, voice.pan))
+            let span = lead + max(0, voice.delay) + max(0.05, voice.length)
+            let timer = Timer(timeInterval: span, repeats: false) { [weak player] _ in
+                player?.stop()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            clipStops.append(timer)
+        }
+        startEngine()
+        silenceClick()
+        return armed.count
+    }
+
+    func setStrip(trackID: String, volume: Float, pan: Float) {
+        let pan = max(-1, min(1, pan))
+        for item in stripPlayers where item.id.hasPrefix(trackID + "|") {
+            item.mixer.outputVolume = volume
+            item.mixer.pan = pan
+        }
+        if trackID == "trk-beat" {
+            fileGain = volume
+            filePan = pan
+        }
+        for index in fileVoices.indices where fileVoices[index].id.hasPrefix(trackID + "|") {
+            fileVoices[index].gain = volume
+            fileVoices[index].pan = pan
+            fileVoices[index].player.volume = heard(volume)
+            fileVoices[index].player.pan = pan
+        }
+        applyFileBus()
+    }
+
+    private func hostTime(after seconds: Double) -> AVAudioTime {
+        var scale = mach_timebase_info_data_t()
+        mach_timebase_info(&scale)
+        let nanos = seconds * 1_000_000_000
+        let ticks = nanos * Double(scale.denom) / Double(scale.numer)
+        return AVAudioTime(hostTime: mach_absolute_time() + UInt64(max(0, ticks)))
+    }
+
+    private func clearStrips() {
+        for item in stripPlayers {
+            item.player.stop()
+            engine.disconnectNodeOutput(item.mixer)
+            if engine.attachedNodes.contains(item.player) { engine.detach(item.player) }
+            if engine.attachedNodes.contains(item.mixer) { engine.detach(item.mixer) }
+        }
+        stripPlayers.removeAll()
+    }
+
+    func setMix(beatDb: Double, beatPan: Double, beatMute: Bool, masterDb: Double, masterMute: Bool) {
+        prepareIfNeeded()
+        let beat = beatMute ? 0 : CoachFormat.linear(db: beatDb)
+        let master = masterMute ? 0 : CoachFormat.linear(db: masterDb)
+        beatMixer.outputVolume = Float(min(1.4, beat))
+        beatMixer.pan = Float(max(-1, min(1, beatPan / 64)))
+        masterLinear = Float(min(1, master))
+        engine.mainMixerNode.outputVolume = Float(min(1.2, master))
+        applyFileBus()
+    }
+
+    private func heard(_ strip: Float) -> Float {
+        min(1, max(0, strip * masterLinear))
+    }
+
+    private func applyFileBus() {
+        filePlayer?.volume = heard(fileGain)
+        filePlayer?.pan = filePan
+        for index in fileVoices.indices {
+            fileVoices[index].player.volume = heard(fileVoices[index].gain)
+            fileVoices[index].player.pan = fileVoices[index].pan
+        }
+    }
+
+    func playPattern() {
+        prepareIfNeeded()
+        stopFile()
+        activatePlaybackSession()
+        startEngine()
+        armNodes()
+        patternLive = true
+        step = 0
+        scheduleTimer()
+        fire()
+    }
+
+    @discardableResult
+    func playFile(_ url: URL) -> Bool {
+        stopPattern()
+        stopFile()
+        activatePlaybackSession()
+        guard let player = try? AVAudioPlayer(contentsOf: url), player.duration > 0.05 else { return false }
+        player.numberOfLoops = 0
+        fileGain = 1
+        filePan = 0
+        player.volume = heard(fileGain)
+        player.pan = filePan
+        player.isMeteringEnabled = true
+        player.prepareToPlay()
+        player.play()
+        filePlayer = player
+        return true
+    }
+
+    func stopAll() {
+        stopPattern()
+        stopFile()
+        silenceClick()
+        guard prepared else { return }
+        if engine.isRunning { engine.pause() }
+        clearStrips()
+        startEngine()
+        lock.lock()
+        writer = nil
+        lock.unlock()
+    }
+
+    func stopPattern() {
+        patternLive = false
+        timer?.invalidate()
+        timer = nil
+        guard prepared else {
+            step = 0
+            return
+        }
+        nodes.forEach { $0.stop() }
+        step = 0
+        onStep?(-1)
+    }
+
+    func setTempo(_ bpm: Int) {
+        self.bpm = bpm
+        guard patternLive else { return }
+        scheduleTimer()
+    }
+
+    func enableInput() throws {
+        prepareIfNeeded()
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        try session.setPreferredSampleRate(48_000)
+        try session.setPreferredIOBufferDuration(64.0 / 48_000.0)
+        try session.setActive(true)
+        if engine.isRunning { engine.stop() }
+        engine.reset()
+        rewire()
+        try engine.start()
+        if patternLive { armNodes() }
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        engine.connect(input, to: vocalMixer, format: fmt)
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 512, format: fmt) { [weak self] buffer, _ in
+            self?.ingest(buffer)
+        }
+        inputLive = true
+        vocalMixer.outputVolume = 0.9
+    }
+
+    func startWriter(url: URL, tuned: Bool) throws {
+        if !inputLive { try enableInput() }
+        guard let fmt = format ?? AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let hardware = engine.inputNode.outputFormat(forBus: 0)
+        let printed = plate.outputFormat(forBus: 0)
+        let usePrint = tuned && printed.sampleRate > 0 && printed.channelCount > 0
+        recordTuned = usePrint
+        let fileFormat = usePrint ? printed : (hardware.sampleRate > 0 ? hardware : fmt)
+        let file = try AVAudioFile(forWriting: url, settings: fileFormat.settings)
+        lock.lock()
+        writer = file
+        writerURL = url
+        recordStarted = Date()
+        lock.unlock()
+        if usePrint { installPrintTap() }
+    }
+
+    func stopWriter() -> (URL?, Int) {
+        lock.lock()
+        let url = writerURL
+        let started = recordStarted
+        writer = nil
+        writerURL = nil
+        recordStarted = nil
+        recordTuned = false
+        lock.unlock()
+        plate.removeTap(onBus: 0)
+        let seconds = max(1, Int(Date().timeIntervalSince(started ?? Date()).rounded()))
+        return (url, seconds)
+    }
+
+    func disableInput() {
+        if inputLive {
+            engine.inputNode.removeTap(onBus: 0)
+            inputLive = false
+        }
+    }
+
+    func snapshot() -> (peak: Double, rms: Double, hz: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (peakDb, rmsDb, detectedHz)
+    }
+
+    /// Post-fader stereo level of whatever is actually reaching the speakers.
+    /// AVAudioPlayer meters the file before `volume`, so the fader and master are applied here.
+    func outputLevels() -> (left: Double, right: Double, rms: Double, playing: Bool) {
+        var leftPower = 0.0
+        var rightPower = 0.0
+        var rmsPower = 0.0
+        var playing = false
+        if let filePlayer {
+            accumulate(filePlayer, start: 0, into: &leftPower, &rightPower, &rmsPower, &playing)
+        }
+        for item in fileVoices {
+            accumulate(item.player, start: item.start, into: &leftPower, &rightPower, &rmsPower, &playing)
+        }
+        return (powerToDb(leftPower), powerToDb(rightPower), powerToDb(rmsPower), playing)
+    }
+
+    /// Post-channel-fader level for each strip. Master is not folded in, so a channel fader moves only that meter.
+    func stripLevels() -> [String: (left: Double, right: Double, rms: Double, playing: Bool)] {
+        var power: [String: (left: Double, right: Double, rms: Double, playing: Bool)] = [:]
+        if let filePlayer {
+            addStrip("trk-beat", player: filePlayer, start: 0, gain: fileGain, pan: filePan, into: &power)
+        }
+        for item in fileVoices {
+            let trackID = item.id.split(separator: "|").first.map(String.init) ?? item.id
+            addStrip(trackID, player: item.player, start: item.start, gain: item.gain, pan: item.pan, into: &power)
+        }
+        return power.mapValues { value in
+            (powerToDb(value.left), powerToDb(value.right), powerToDb(value.rms), value.playing)
+        }
+    }
+
+    private func addStrip(_ id: String, player: AVAudioPlayer, start: TimeInterval, gain: Float, pan: Float, into power: inout [String: (left: Double, right: Double, rms: Double, playing: Bool)]) {
+        var left = power[id]?.left ?? 0
+        var right = power[id]?.right ?? 0
+        var rms = power[id]?.rms ?? 0
+        var playing = power[id]?.playing ?? false
+        guard player.isPlaying else {
+            power[id] = (left, right, rms, playing)
+            return
+        }
+        if start > 0, player.deviceCurrentTime + 0.01 < start {
+            power[id] = (left, right, rms, playing)
+            return
+        }
+        player.updateMeters()
+        let channels = max(1, Int(player.numberOfChannels))
+        let peakL = meterLinear(player.peakPower(forChannel: 0))
+        let peakR = channels > 1 ? meterLinear(player.peakPower(forChannel: 1)) : peakL
+        let avgL = meterLinear(player.averagePower(forChannel: 0))
+        let avgR = channels > 1 ? meterLinear(player.averagePower(forChannel: 1)) : avgL
+        let volume = Double(max(0, gain))
+        let pan = Double(max(-1, min(1, pan)))
+        let leftGain = volume * (pan > 0 ? 1 - pan : 1)
+        let rightGain = volume * (pan < 0 ? 1 + pan : 1)
+        let leftPeak = peakL * leftGain
+        let rightPeak = peakR * rightGain
+        left += leftPeak * leftPeak
+        right += rightPeak * rightPeak
+        let mean = (avgL + avgR) * 0.5 * volume
+        rms += mean * mean
+        playing = true
+        power[id] = (left, right, rms, playing)
+    }
+
+    private func accumulate(_ player: AVAudioPlayer, start: TimeInterval, into left: inout Double, _ right: inout Double, _ rms: inout Double, _ playing: inout Bool) {
+        guard player.isPlaying else { return }
+        if start > 0, player.deviceCurrentTime + 0.01 < start { return }
+        player.updateMeters()
+        let channels = max(1, Int(player.numberOfChannels))
+        let peakL = meterLinear(player.peakPower(forChannel: 0))
+        let peakR = channels > 1 ? meterLinear(player.peakPower(forChannel: 1)) : peakL
+        let avgL = meterLinear(player.averagePower(forChannel: 0))
+        let avgR = channels > 1 ? meterLinear(player.averagePower(forChannel: 1)) : avgL
+        let volume = Double(max(0, player.volume))
+        let pan = Double(max(-1, min(1, player.pan)))
+        let leftGain = volume * (pan > 0 ? 1 - pan : 1)
+        let rightGain = volume * (pan < 0 ? 1 + pan : 1)
+        let leftPeak = peakL * leftGain
+        let rightPeak = peakR * rightGain
+        left += leftPeak * leftPeak
+        right += rightPeak * rightPeak
+        let mean = (avgL + avgR) * 0.5 * volume
+        rms += mean * mean
+        playing = true
+    }
+
+    private func meterLinear(_ db: Float) -> Double {
+        let value = Double(db)
+        guard value.isFinite, value > -120 else { return 0 }
+        return pow(10, value / 20)
+    }
+
+    private func powerToDb(_ power: Double) -> Double {
+        guard power > 1e-12 else { return -160 }
+        return 20 * log10(sqrt(power))
+    }
+
+    private func stopFile() {
+        clipStops.forEach { $0.invalidate() }
+        clipStops.removeAll()
+        filePlayer?.stop()
+        filePlayer = nil
+        if prepared, engine.attachedNodes.contains(vocalPlayer) {
+            vocalPlayer.stop()
+        }
+        vocalFileLive = false
+        fileVoices.forEach { $0.player.stop() }
+        fileVoices.removeAll()
+    }
+
+    private func attachVocalChain(format: AVAudioFormat) {
+        if engine.attachedNodes.contains(vocalMixer) == false { engine.attach(vocalMixer) }
+        if engine.attachedNodes.contains(vocalPlayer) == false { engine.attach(vocalPlayer) }
+        if engine.attachedNodes.contains(timePitch) == false { engine.attach(timePitch) }
+        if engine.attachedNodes.contains(plate) == false { engine.attach(plate) }
+        plate.loadFactoryPreset(.largeHall2)
+        timePitch.rate = 1
+        engine.connect(vocalPlayer, to: vocalMixer, format: format)
+        engine.connect(vocalMixer, to: timePitch, format: format)
+        engine.connect(timePitch, to: plate, format: format)
+        engine.connect(plate, to: engine.mainMixerNode, format: format)
+        vocalMixer.outputVolume = 0
+    }
+
+    private func installPrintTap() {
+        plate.removeTap(onBus: 0)
+        let fmt = plate.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return }
+        plate.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buffer, _ in
+            guard let self else { return }
+            self.lock.lock()
+            let file = self.writer
+            let tuned = self.recordTuned
+            self.lock.unlock()
+            if tuned { try? file?.write(from: buffer) }
+        }
+    }
+
+    private func activatePlaybackSession() {
+        let session = AVAudioSession.sharedInstance()
+        if inputLive { return }
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setPreferredSampleRate(48_000)
+        try? session.setActive(true)
+    }
+
+    func renderPadTake(_ events: [(slot: Int, seconds: Double, velocity: Float)], files: [URL?], trims: [(Double, Double)] = [], to url: URL) throws {
+        prepareIfNeeded()
+        guard let format, padKits.count == 8 else { throw CocoaError(.fileWriteUnknown) }
+        let end = (events.map(\.seconds).max() ?? 0) + 1.2
+        let frames = AVAudioFrameCount(format.sampleRate * max(0.4, end))
+        guard let mix = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let destination = mix.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
+        mix.frameLength = frames
+        for event in events {
+            let trim = trims.indices.contains(event.slot) ? trims[event.slot] : (0, 1)
+            let kit = buffer(for: event.slot, file: files.indices.contains(event.slot) ? files[event.slot] : nil, trimStart: trim.0, trimEnd: trim.1)
+            guard let source = kit.floatChannelData?[0] else { continue }
+            let start = Int(event.seconds * format.sampleRate)
+            for index in 0..<Int(kit.frameLength) {
+                let sample = start + index
+                if sample >= 0, sample < Int(frames) {
+                    destination[sample] += source[index] * event.velocity
+                }
+            }
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: mix)
+    }
+
+    /// Live piano tone. Cutoff 0 is closed, 1 is open. Reverb mix 0 is dry, 1 is fully wet.
+    func setPianoTone(cutoff: Float, reverb: Float) {
+        prepareIfNeeded()
+        let open = max(0, min(1, cutoff))
+        let hz = 120 * pow(16000 / 120, open)
+        let band = pianoEQ.bands[0]
+        band.filterType = .lowPass
+        band.frequency = hz
+        band.bandwidth = 0.7
+        band.gain = 0
+        band.bypass = false
+        pianoPlate.wetDryMix = max(0, min(100, reverb * 100))
+    }
+
+    private func wirePiano(format: AVAudioFormat) {
+        if engine.attachedNodes.contains(pianoMixer) == false { engine.attach(pianoMixer) }
+        if engine.attachedNodes.contains(pianoEQ) == false { engine.attach(pianoEQ) }
+        if engine.attachedNodes.contains(pianoPlate) == false { engine.attach(pianoPlate) }
+        pianoPlate.loadFactoryPreset(.mediumHall)
+        let band = pianoEQ.bands[0]
+        band.filterType = .lowPass
+        band.frequency = 16000
+        band.bandwidth = 0.7
+        band.bypass = false
+        for node in pianoPlayers {
+            if engine.attachedNodes.contains(node) == false { engine.attach(node) }
+            engine.connect(node, to: pianoMixer, format: format)
+        }
+        if engine.attachedNodes.contains(pianoSampler) == false { engine.attach(pianoSampler) }
+        engine.connect(pianoSampler, to: pianoMixer, format: nil)
+        engine.connect(pianoMixer, to: pianoEQ, format: format)
+        engine.connect(pianoEQ, to: pianoPlate, format: format)
+        engine.connect(pianoPlate, to: engine.mainMixerNode, format: format)
+    }
+
+    func loadPianoBank(_ fileName: String?) {
+        prepareIfNeeded()
+        guard let fileName, let url = bundledBank(fileName) else {
+            activeBank = nil
+            return
+        }
+        if activeBank == fileName { return }
+        for note in bankHold.keys {
+            pianoSampler.stopNote(UInt8(clamping: note), onChannel: 0)
+        }
+        bankHold.removeAll()
+        do {
+            try pianoSampler.loadSoundBankInstrument(
+                at: url,
+                program: 0,
+                bankMSB: UInt8(kAUSampler_DefaultMelodicBankMSB),
+                bankLSB: UInt8(kAUSampler_DefaultBankLSB)
+            )
+            activeBank = fileName
+            let sampleFormat = pianoSampler.outputFormat(forBus: 0)
+            if sampleFormat.sampleRate > 0, sampleFormat.channelCount > 0 {
+                engine.connect(pianoSampler, to: pianoMixer, format: sampleFormat)
+            }
+        } catch {
+            activeBank = nil
+        }
+    }
+
+    func releasePianoNote(_ midi: Int) {
+        bankHold[midi] = nil
+        guard activeBank != nil else { return }
+        pianoSampler.stopNote(UInt8(clamping: midi), onChannel: 0)
+    }
+
+    func playPianoNote(_ midi: Int, velocity: Float, kind: String, filter: Float = 1, bankFile: String? = nil) {
+        prepareIfNeeded()
+        suspended = false
+        activatePlaybackSession()
+        startEngine()
+        loadPianoBank(bankFile)
+        if activeBank != nil {
+            let token = UUID()
+            bankHold[midi] = token
+            let vel = UInt8(max(1, min(127, Int(velocity * 127))))
+            pianoSampler.startNote(UInt8(clamping: midi), withVelocity: vel, onChannel: 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                guard let self, self.bankHold[midi] == token else { return }
+                self.bankHold[midi] = nil
+                self.pianoSampler.stopNote(UInt8(clamping: midi), onChannel: 0)
+            }
+            return
+        }
+        guard pianoPlayers.isEmpty == false, let buffer = pianoTone(midi: midi, kind: kind, filter: filter) else { return }
+        let node = pianoPlayers[pianoCursor % pianoPlayers.count]
+        pianoCursor += 1
+        node.volume = max(0.05, min(1, velocity))
+        node.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+        if !node.isPlaying { node.play() }
+    }
+
+    func renderPianoTake(_ events: [(midi: Int, seconds: Double, velocity: Float)], kind: String, filter: Float = 1, to url: URL) throws {
+        prepareIfNeeded()
+        guard let format else { throw CocoaError(.fileWriteUnknown) }
+        let end = (events.map(\.seconds).max() ?? 0) + 1.4
+        let frames = AVAudioFrameCount(format.sampleRate * max(0.4, end))
+        guard let mix = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let destination = mix.floatChannelData?[0] else { throw CocoaError(.fileWriteUnknown) }
+        mix.frameLength = frames
+        for event in events {
+            guard let tone = pianoTone(midi: event.midi, kind: kind, filter: filter), let source = tone.floatChannelData?[0] else { continue }
+            let start = Int(event.seconds * format.sampleRate)
+            for index in 0..<Int(tone.frameLength) {
+                let sample = start + index
+                if sample >= 0, sample < Int(frames) {
+                    destination[sample] += source[index] * event.velocity
+                }
+            }
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        try file.write(from: mix)
+    }
+
+    private func bundledBank(_ name: String) -> URL? {
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        if let url = Bundle.main.url(forResource: base, withExtension: ext.isEmpty ? "sf2" : ext) { return url }
+        if let url = Bundle.main.url(forResource: base, withExtension: ext.isEmpty ? "sf2" : ext, subdirectory: "Sounds/Banks") { return url }
+        guard let root = Bundle.main.resourceURL else { return nil }
+        let manager = FileManager.default
+        var match: URL?
+        func walk(_ url: URL, depth: Int) {
+            if match != nil { return }
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return }
+            if isDirectory.boolValue == false {
+                if url.lastPathComponent == name, url.lastPathComponent.hasPrefix("._") == false { match = url }
+                return
+            }
+            guard depth < 4, let children = try? manager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else { return }
+            for child in children { walk(child, depth: depth + 1) }
+        }
+        walk(root, depth: 0)
+        return match
+    }
+
+    private func pianoTone(midi: Int, kind: String, filter: Float = 1) -> AVAudioPCMBuffer? {
+        let bright = max(0.15, min(1, filter))
+        let key = "\(kind)-\(midi)-\(Int((bright * 4).rounded()))"
+        if let cached = pianoCache[key] { return cached }
+        guard let format else { return nil }
+        let frequency = 440 * pow(2, Float(midi - 69) / 12)
+        let seconds = kind == "bass" ? 0.9 : 1.35
+        let buffer = Self.render(format, seconds: seconds) { index, _, sampleRate in
+            let t = Float(index) / sampleRate
+            let phase = 2 * Float.pi * frequency * t
+            switch kind {
+            case "brass":
+                return (sin(phase) * 0.45 + sin(phase * 2) * 0.28 * bright + sin(phase * 3) * 0.16 * bright) * exp(-t * 1.6)
+            case "strings":
+                return (sin(phase) * 0.4 + sin(phase * 2.01) * 0.25 * bright + sin(phase * 3.02) * 0.12 * bright) * (1 - exp(-t * 3)) * exp(-t * 0.8)
+            case "lead":
+                return (sin(phase) * 0.35 + sin(phase * 2) * 0.3 * bright + sin(phase * 4) * 0.15 * bright) * exp(-t * 1.2)
+            case "bass":
+                return sin(phase) * 0.8 * exp(-t * 2.2) + sin(phase * 2) * 0.15 * bright * exp(-t * 4)
+            case "keys":
+                return sin(phase) * 0.55 * exp(-t * 2.4) + sin(phase * 4) * 0.22 * bright * exp(-t * 6)
+            default:
+                return sin(phase) * 0.62 * exp(-t * 2.1) + sin(phase * 2) * 0.22 * bright * exp(-t * 4.5) + sin(phase * 3) * 0.08 * bright * exp(-t * 7)
+            }
+        }
+        if let buffer { pianoCache[key] = buffer }
+        return buffer
+    }
+
+    /// Unity is 0 dB. Gain above that is applied here so the player node can stay at 1 and the sound still gets louder.
+    private static func makePadBoost() -> AVAudioUnitEQ {
+        let boost = AVAudioUnitEQ(numberOfBands: 1)
+        boost.bands[0].bypass = true
+        boost.globalGain = 0
+        return boost
+    }
+
+    /// Plays one pad through the studio engine. The pad nodes are part of the original graph.
+    func playStudioPad(_ slot: Int, velocity: Float, file: URL? = nil, pan: Float = 0, trimStart: Double = 0, trimEnd: Double = 1) {
+        prepareIfNeeded()
+        suspended = false
+        activatePlaybackSession()
+        startEngine()
+        guard padPlayers.count == 8, padKits.count == 8 else { return }
+        let index = slot % 8
+        let node = padPlayers[index]
+        let linear = max(0, velocity)
+        let unity: Float = 1
+        if linear <= unity {
+            node.volume = max(0.05, linear)
+            if padBoosts.indices.contains(index) { padBoosts[index].globalGain = 0 }
+        } else {
+            node.volume = 1
+            let db = min(Float(CoachFormat.gainCeilingDb), 20 * log10(linear))
+            if padBoosts.indices.contains(index) { padBoosts[index].globalGain = db }
+        }
+        node.pan = max(-1, min(1, pan))
+        node.scheduleBuffer(buffer(for: index, file: file, trimStart: trimStart, trimEnd: trimEnd), at: nil, options: .interrupts, completionHandler: nil)
+        if !node.isPlaying { node.play() }
+    }
+
+    /// Plays one pad sample across the piano. MIDI 60 is the sample's original pitch.
+    func playPitchedPad(_ slot: Int, midi: Int, velocity: Float, file: URL?) {
+        prepareIfNeeded()
+        suspended = false
+        activatePlaybackSession()
+        startEngine()
+        guard pianoPlayers.isEmpty == false else { return }
+        let source = buffer(for: slot, file: file)
+        let pitched = pitchedBuffer(source, semitones: midi - 60, key: "\(file?.path ?? "kit-\(slot)")#\(midi)")
+        let node = pianoPlayers[abs(midi) % pianoPlayers.count]
+        node.volume = max(0.05, min(1, velocity))
+        node.pan = 0
+        node.scheduleBuffer(pitched, at: nil, options: .interrupts, completionHandler: nil)
+        if !node.isPlaying { node.play() }
+    }
+
+    private var pitchedPads: [String: AVAudioPCMBuffer] = [:]
+
+    private func pitchedBuffer(_ buffer: AVAudioPCMBuffer, semitones: Int, key: String) -> AVAudioPCMBuffer {
+        if semitones == 0 { return buffer }
+        if let cached = pitchedPads[key] { return cached }
+        let inFrames = Int(buffer.frameLength)
+        guard inFrames > 2, let src = buffer.floatChannelData else { return buffer }
+        let rate = pow(2.0, Double(semitones) / 12.0)
+        let outFrames = max(1, Int(Double(inFrames) / rate))
+        guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(outFrames)),
+              let dst = out.floatChannelData else { return buffer }
+        out.frameLength = AVAudioFrameCount(outFrames)
+        let channels = Int(buffer.format.channelCount)
+        for channel in 0..<channels {
+            for index in 0..<outFrames {
+                let source = Double(index) * rate
+                let left = min(inFrames - 1, Int(source))
+                let right = min(inFrames - 1, left + 1)
+                let mix = Float(source - Double(left))
+                dst[channel][index] = src[channel][left] * (1 - mix) + src[channel][right] * mix
+            }
+        }
+        if pitchedPads.count > 64 { pitchedPads.removeAll() }
+        pitchedPads[key] = out
+        return out
+    }
+
+    private var padFiles: [String: AVAudioPCMBuffer] = [:]
+    private var padTrims: [String: AVAudioPCMBuffer] = [:]
+
+    private func buffer(for slot: Int, file: URL?, trimStart: Double = 0, trimEnd: Double = 1) -> AVAudioPCMBuffer {
+        let full: AVAudioPCMBuffer
+        if let file, let loaded = loadPadFile(file) {
+            full = loaded
+        } else {
+            full = padKits[slot % 8]
+        }
+        let lo = min(0.98, max(0, trimStart))
+        let hi = min(1, max(lo + 0.02, trimEnd))
+        if lo <= 0.0001, hi >= 0.999 { return full }
+        let key = "\(file?.path ?? "kit-\(slot % 8)")|\(lo)|\(hi)"
+        if let cached = padTrims[key] { return cached }
+        let piece = trimmedBuffer(full, start: lo, end: hi)
+        if padTrims.count > 48 { padTrims.removeAll() }
+        padTrims[key] = piece
+        return piece
+    }
+
+    private func trimmedBuffer(_ buffer: AVAudioPCMBuffer, start: Double, end: Double) -> AVAudioPCMBuffer {
+        let frames = Int(buffer.frameLength)
+        guard frames > 1, let src = buffer.floatChannelData else { return buffer }
+        let a = min(frames - 2, max(0, Int((start * Double(frames)).rounded(.down))))
+        let b = min(frames, max(a + 1, Int((end * Double(frames)).rounded(.up))))
+        let count = AVAudioFrameCount(b - a)
+        guard let out = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: count),
+              let dst = out.floatChannelData else { return buffer }
+        out.frameLength = count
+        for channel in 0..<Int(buffer.format.channelCount) {
+            dst[channel].update(from: src[channel].advanced(by: a), count: b - a)
+        }
+        return out
+    }
+
+    private func loadPadFile(_ url: URL) -> AVAudioPCMBuffer? {
+        if let cached = padFiles[url.path] { return cached }
+        guard let format, let file = try? AVAudioFile(forReading: url) else { return nil }
+        let count = AVAudioFrameCount(file.length)
+        guard count > 0, let source = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count) else { return nil }
+        do { try file.read(into: source) } catch { return nil }
+        let buffer: AVAudioPCMBuffer?
+        if source.format.sampleRate == format.sampleRate, source.format.channelCount == format.channelCount {
+            buffer = source
+        } else {
+            buffer = convert(source, to: format) ?? resample(source, to: format)
+        }
+        guard let buffer, buffer.frameLength > 0 else { return nil }
+        padFiles[url.path] = buffer
+        return buffer
+    }
+
+    private func convert(_ source: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let capacity = AVAudioFrameCount(format.sampleRate * Double(source.frameLength) / max(1, source.format.sampleRate)) + 32
+        guard capacity > 0,
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity),
+              let converter = AVAudioConverter(from: source.format, to: format) else { return nil }
+        var used = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if used {
+                status.pointee = .noDataNow
+                return nil
+            }
+            used = true
+            status.pointee = .haveData
+            return source
+        }
+        guard error == nil, output.frameLength > 0 else { return nil }
+        return output
+    }
+
+    /// Used when a 24-bit or odd-rate one-shot will not pass through AVAudioConverter.
+    private func resample(_ source: AVAudioPCMBuffer, to format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        let srcCount = Int(source.frameLength)
+        guard srcCount > 0, let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Double(srcCount) * format.sampleRate / max(1, source.format.sampleRate)) + 8) else { return nil }
+        var samples = [Float](repeating: 0, count: srcCount)
+        if let channel = source.floatChannelData?[0] {
+            for index in 0..<srcCount { samples[index] = channel[index] }
+        } else if let channel = source.int16ChannelData?[0] {
+            for index in 0..<srcCount { samples[index] = Float(channel[index]) / 32768 }
+        } else {
+            return nil
+        }
+        guard output.floatChannelData != nil else { return nil }
+        let ratio = format.sampleRate / max(1, source.format.sampleRate)
+        let dstCount = max(1, Int(Double(srcCount) * ratio))
+        let channels = Int(format.channelCount)
+        for index in 0..<dstCount {
+            let position = Double(index) / ratio
+            let left = min(srcCount - 1, Int(position))
+            let right = min(srcCount - 1, left + 1)
+            let mix = Float(position - Double(left))
+            let value = samples[left] * (1 - mix) + samples[right] * mix
+            for channel in 0..<max(1, channels) {
+                output.floatChannelData?[channel][index] = value
+            }
+        }
+        output.frameLength = AVAudioFrameCount(dstCount)
+        return output
+    }
+
+    func suspend() {
+        suspended = true
+        stopPattern()
+        stopFile()
+        silenceClick()
+        if engine.isRunning { engine.pause() }
+    }
+
+    func resume() {
+        suspended = false
+        startEngine()
+    }
+
+    private func startEngine() {
+        guard !suspended else { return }
+        if !engine.isRunning {
+            try? engine.start()
+        }
+    }
+
+    private static func padKit(_ format: AVAudioFormat) -> [AVAudioPCMBuffer] {
+        [
+            kick(format, start: 52),
+            kick(format, start: 140),
+            noise(format, seconds: 0.12, amp: 0.5),
+            noise(format, seconds: 0.08, amp: 0.42),
+            noise(format, seconds: 0.03, amp: 0.22),
+            noise(format, seconds: 0.2, amp: 0.2),
+            blip(format, frequency: 520, amp: 0.4),
+            blip(format, frequency: 220, amp: 0.35)
+        ].compactMap { $0 }
+    }
+
+    private func armNodes() {
+        for node in nodes where !node.isPlaying {
+            node.play()
+        }
+    }
+
+    private func rewire() {
+        guard let format else { return }
+        if engine.attachedNodes.contains(beatMixer) == false { engine.attach(beatMixer) }
+        for node in nodes {
+            if engine.attachedNodes.contains(node) == false { engine.attach(node) }
+            engine.connect(node, to: beatMixer, format: format)
+        }
+        engine.connect(beatMixer, to: engine.mainMixerNode, format: format)
+        if engine.attachedNodes.contains(clickMixer) == false { engine.attach(clickMixer) }
+        if engine.attachedNodes.contains(clickNode) == false { engine.attach(clickNode) }
+        engine.connect(clickNode, to: clickMixer, format: format)
+        engine.connect(clickMixer, to: engine.mainMixerNode, format: format)
+        if engine.attachedNodes.contains(padMixer) == false { engine.attach(padMixer) }
+        engine.connect(padMixer, to: engine.mainMixerNode, format: format)
+        for (node, boost) in zip(padPlayers, padBoosts) {
+            if engine.attachedNodes.contains(node) == false { engine.attach(node) }
+            if engine.attachedNodes.contains(boost) == false { engine.attach(boost) }
+            engine.connect(node, to: boost, format: format)
+            engine.connect(boost, to: padMixer, format: format)
+        }
+        for node in pianoPlayers {
+            if engine.attachedNodes.contains(node) == false { engine.attach(node) }
+        }
+        wirePiano(format: format)
+        attachVocalChain(format: format)
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let interval = 60.0 / Double(max(bpm, 1)) / 4.0
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.fire()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func fire() {
+        guard patternLive, let snare, let hat, let clickDown, let clickUp else { return }
+        startEngine()
+        armNodes()
+        let index = step % 16
+        if clickOn, transportClick == false, index % 4 == 0 {
+            clickNode.volume = index == 0 ? min(1, clickGain * 1.25) : clickGain
+            clickNode.scheduleBuffer(index == 0 ? clickDown : clickUp, at: nil, options: .interrupts, completionHandler: nil)
+        }
+        if [0, 3, 10].contains(index), let buffer = kick[pattern] ?? kick["trap"] {
+            kickNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+        }
+        if [4, 12].contains(index) {
+            snareNode.scheduleBuffer(snare, at: nil, options: .interrupts, completionHandler: nil)
+        }
+        if index % 2 == 0 || index == 11 {
+            hatNode.scheduleBuffer(hat, at: nil, options: .interrupts, completionHandler: nil)
+        }
+        onStep?(index)
+        step = (step + 1) % 16
+    }
+
+    private func ingest(_ buffer: AVAudioPCMBuffer) {
+        guard let channels = buffer.floatChannelData else { return }
+        let count = Int(buffer.frameLength)
+        guard count > 0 else { return }
+        var sum: Float = 0
+        var peak: Float = 0
+        let samples = channels[0]
+        for index in 0..<count {
+            let value = samples[index]
+            let absValue = abs(value)
+            if absValue > peak { peak = absValue }
+            sum += value * value
+        }
+        let rms = sqrt(sum / Float(count))
+        let peakOut = peak > 0.00001 ? 20 * log10(peak) : -60
+        let rmsOut = rms > 0.00001 ? 20 * log10(rms) : -60
+        tapTicks += 1
+        let hz: Double
+        if tapTicks % 4 == 0 {
+            hz = Self.pitch(samples, count: count, sampleRate: buffer.format.sampleRate)
+        } else {
+            hz = -1
+        }
+        lock.lock()
+        peakDb = Double(peakOut)
+        rmsDb = Double(rmsOut)
+        if hz >= 0 { detectedHz = hz }
+        if let writer, !recordTuned {
+            try? writer.write(from: buffer)
+        }
+        lock.unlock()
+    }
+
+    private static func pitch(_ samples: UnsafePointer<Float>, count: Int, sampleRate: Double) -> Double {
+        guard sampleRate > 0, count > 64 else { return 0 }
+        let minLag = max(1, Int(sampleRate / 420))
+        let maxLag = min(count / 2, Int(sampleRate / 70))
+        guard maxLag > minLag else { return 0 }
+        var bestLag = 0
+        var best: Float = 0
+        var lag = minLag
+        while lag < maxLag {
+            var sum: Float = 0
+            var index = 0
+            let limit = count - lag
+            while index < limit {
+                sum += samples[index] * samples[index + lag]
+                index += 2
+            }
+            if sum > best {
+                best = sum
+                bestLag = lag
+            }
+            lag += 1
+        }
+        guard bestLag > 0, best > 0.02 else { return 0 }
+        return sampleRate / Double(bestLag)
+    }
+
+    private static func kick(_ format: AVAudioFormat, start: Float) -> AVAudioPCMBuffer? {
+        render(format, seconds: 0.30) { index, count, sampleRate in
+            let t = Float(index) / Float(count)
+            let freq = start * pow(38 / start, t)
+            let phase = 2 * Float.pi * freq * Float(index) / sampleRate
+            return sin(phase) * exp(-t * 8) * 0.85
+        }
+    }
+
+    private static func blip(_ format: AVAudioFormat, frequency: Float, amp: Float) -> AVAudioPCMBuffer? {
+        render(format, seconds: 0.04) { index, _, sampleRate in
+            let t = Float(index) / sampleRate
+            return sin(2 * Float.pi * frequency * t) * exp(-t * 70) * amp
+        }
+    }
+
+    private static func noise(_ format: AVAudioFormat, seconds: Double, amp: Float) -> AVAudioPCMBuffer? {
+        var seed: UInt64 = 0xC0FFEE
+        return render(format, seconds: seconds) { _, count, _ in
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            let unit = Float(seed >> 40) / Float(1 << 24) * 2 - 1
+            return unit * amp
+        }
+    }
+
+    private static func render(
+        _ format: AVAudioFormat,
+        seconds: Double,
+        sample: (Int, Int, Float) -> Float
+    ) -> AVAudioPCMBuffer? {
+        let frames = AVAudioFrameCount(max(1, format.sampleRate * seconds))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let data = buffer.floatChannelData else { return nil }
+        buffer.frameLength = frames
+        let count = Int(frames)
+        let sampleRate = Float(format.sampleRate)
+        for index in 0..<count {
+            let env = exp(-Float(index) / Float(count) * 6)
+            data[0][index] = sample(index, count, sampleRate) * (seconds < 0.05 ? 1 : env)
+        }
+        return buffer
+    }
+}
