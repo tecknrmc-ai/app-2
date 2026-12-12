@@ -109,9 +109,12 @@ if marker in text and 'store.warmStudioAudio()' not in text[text.find('struct Be
 p.write_text(text)
 PY
 
-git add "App 2/RMCChannelStripView.swift" "App 2/StudioAudio.swift" "App 2/CareerViews.swift" || true
+echo "==> Wire AudioControlBus (Combine control plane) into CoachStore"
+python3 wire-audio-control-bus.py
+
+git add "App 2/RMCChannelStripView.swift" "App 2/StudioAudio.swift" "App 2/CareerViews.swift" "App 2/CoachStore.swift" "App 2/AudioControlBus.swift" || true
 git status
 echo ""
 echo "Done applying. Commit and push:"
-echo "  git commit -m \"Pads/volume clear, Step Sequencer on RMPad, mobile channel strips one section\""
+echo "  git commit -m \"Combine control plane + pad volume + step sequencer + mobile one-section strips\""
 echo "  git push"
