@@ -1,0 +1,91 @@
+--- a/App 2/RMCChannelStripView.swift
++++ b/App 2/RMCChannelStripView.swift
+@@ -1260,37 +1260,62 @@
+     var body: some View {
+         Group {
+             if let columnHeight {
+-                let bottom = columnHeight * 0.42
+-                let top = max(80, columnHeight - bottom)
+-                VStack(spacing: 0) {
++                // Phone / short columns: keep one continuous strip (no top/bottom split).
++                // Tall mixer columns keep the fixed fader bay under a scrollable upper section.
++                let useSingleSection = columnHeight < 520
++                if useSingleSection {
+                     ScrollView(.vertical, showsIndicators: true) {
+-                        let bay = max(72, (top - 48) / (showsLiveRoute ? 9 : 8))
+-                        VStack(spacing: 8) {
+-                            tallBay(minHeight: bay) { headerBay }
+-                            if showsLiveRoute {
+-                                tallBay(minHeight: bay) { routeBay }
+-                            }
+-                            tallBay(minHeight: bay) { inputBay }
+-                            tallBay(minHeight: bay) { flowRibbon }
+-                            tallBay(minHeight: bay) { filtersBay }
+-                            tallBay(minHeight: bay) { insertBay }
+-                            tallBay(minHeight: bay) { dynamicsBay }
+-                            tallBay(minHeight: bay) { eqBay }
+-                            tallBay(minHeight: bay) { auxBay }
++                        VStack(spacing: 6) {
++                            headerBay
++                            if showsLiveRoute { routeBay }
++                            inputBay
++                            flowRibbon
++                            filtersBay
++                            insertBay
++                            dynamicsBay
++                            eqBay
++                            auxBay
++                            masterBay
++                            scribble
+                         }
+                         .padding(.horizontal, 6)
+                         .padding(.vertical, 8)
+-                        .frame(maxWidth: .infinity, minHeight: top, alignment: .top)
+-                    }
+-                    .frame(height: top)
++                        .frame(maxWidth: .infinity, alignment: .top)
++                    }
++                    .frame(height: columnHeight)
++                } else {
++                    let bottom = columnHeight * 0.42
++                    let top = max(80, columnHeight - bottom)
+                     VStack(spacing: 0) {
+-                        masterBay
+-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+-                        scribble
+-                    }
+-                    .frame(height: bottom)
+-                }
+-                .frame(height: columnHeight)
++                        ScrollView(.vertical, showsIndicators: true) {
++                            let bay = max(72, (top - 48) / (showsLiveRoute ? 9 : 8))
++                            VStack(spacing: 8) {
++                                tallBay(minHeight: bay) { headerBay }
++                                if showsLiveRoute {
++                                    tallBay(minHeight: bay) { routeBay }
++                                }
++                                tallBay(minHeight: bay) { inputBay }
++                                tallBay(minHeight: bay) { flowRibbon }
++                                tallBay(minHeight: bay) { filtersBay }
++                                tallBay(minHeight: bay) { insertBay }
++                                tallBay(minHeight: bay) { dynamicsBay }
++                                tallBay(minHeight: bay) { eqBay }
++                                tallBay(minHeight: bay) { auxBay }
++                            }
++                            .padding(.horizontal, 6)
++                            .padding(.vertical, 8)
++                            .frame(maxWidth: .infinity, minHeight: top, alignment: .top)
++                        }
++                        .frame(height: top)
++                        VStack(spacing: 0) {
++                            masterBay
++                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
++                            scribble
++                        }
++                        .frame(height: bottom)
++                    }
++                    .frame(height: columnHeight)
++                }
+             } else {
+                 VStack(spacing: 3) {
+                     headerBay
