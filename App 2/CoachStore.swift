@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import Observation
 
@@ -310,6 +311,9 @@ final class CoachStore {
     var shareItem: ShareItem?
 
     @ObservationIgnored let audio = StudioAudio()
+    /// Combine control plane (meters / route). Does not sit on the realtime audio path.
+    @ObservationIgnored let audioControlBus = AudioControlBus()
+    @ObservationIgnored private var audioControlBag = Set<AnyCancellable>()
     @ObservationIgnored private var uiTimer: Timer?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -2848,6 +2852,24 @@ final class CoachStore {
     func warmStudioAudio() {
         audio.warmUpIfNeeded()
         audio.keepEngineRunning()
+        startAudioControlPipeline()
+    }
+
+    /// Control-plane only: 30 Hz meters + iOS route refresh. Does not change pad/playback paths.
+    private func startAudioControlPipeline() {
+        audioControlBus.bindMeters(to: audio)
+        audioControlBus.bindRouteChanges { [weak self] in
+            self?.refreshCaptureInputs()
+            self?.refreshPlaybackDevices()
+        }
+        if audioControlBag.isEmpty {
+            audioControlBus.loadErrors
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] message in
+                    self?.flash(message)
+                }
+                .store(in: &audioControlBag)
+        }
     }
 
     func deleteTrack(_ id: String) {

@@ -1260,37 +1260,61 @@ struct SSLChannelChassis: View {
     var body: some View {
         Group {
             if let columnHeight {
-                let bottom = columnHeight * 0.42
-                let top = max(80, columnHeight - bottom)
-                VStack(spacing: 0) {
+                // Phone / short columns: keep one continuous strip (no top/bottom split).
+                let useSingleSection = columnHeight < 520
+                if useSingleSection {
                     ScrollView(.vertical, showsIndicators: true) {
-                        let bay = max(72, (top - 48) / (showsLiveRoute ? 9 : 8))
-                        VStack(spacing: 8) {
-                            tallBay(minHeight: bay) { headerBay }
-                            if showsLiveRoute {
-                                tallBay(minHeight: bay) { routeBay }
-                            }
-                            tallBay(minHeight: bay) { inputBay }
-                            tallBay(minHeight: bay) { flowRibbon }
-                            tallBay(minHeight: bay) { filtersBay }
-                            tallBay(minHeight: bay) { insertBay }
-                            tallBay(minHeight: bay) { dynamicsBay }
-                            tallBay(minHeight: bay) { eqBay }
-                            tallBay(minHeight: bay) { auxBay }
+                        VStack(spacing: 6) {
+                            headerBay
+                            if showsLiveRoute { routeBay }
+                            inputBay
+                            flowRibbon
+                            filtersBay
+                            insertBay
+                            dynamicsBay
+                            eqBay
+                            auxBay
+                            masterBay
+                            scribble
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: top, alignment: .top)
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    .frame(height: top)
+                    .frame(height: columnHeight)
+                } else {
+                    let bottom = columnHeight * 0.42
+                    let top = max(80, columnHeight - bottom)
                     VStack(spacing: 0) {
-                        masterBay
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        scribble
+                        ScrollView(.vertical, showsIndicators: true) {
+                            let bay = max(72, (top - 48) / (showsLiveRoute ? 9 : 8))
+                            VStack(spacing: 8) {
+                                tallBay(minHeight: bay) { headerBay }
+                                if showsLiveRoute {
+                                    tallBay(minHeight: bay) { routeBay }
+                                }
+                                tallBay(minHeight: bay) { inputBay }
+                                tallBay(minHeight: bay) { flowRibbon }
+                                tallBay(minHeight: bay) { filtersBay }
+                                tallBay(minHeight: bay) { insertBay }
+                                tallBay(minHeight: bay) { dynamicsBay }
+                                tallBay(minHeight: bay) { eqBay }
+                                tallBay(minHeight: bay) { auxBay }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: top, alignment: .top)
+                        }
+                        .frame(height: top)
+                        VStack(spacing: 0) {
+                            masterBay
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            scribble
+                        }
+                        .frame(height: bottom)
                     }
-                    .frame(height: bottom)
+                    .frame(height: columnHeight)
                 }
-                .frame(height: columnHeight)
             } else {
                 VStack(spacing: 3) {
                     headerBay
