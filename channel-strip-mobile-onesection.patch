@@ -8,7 +8,6 @@
 -                let top = max(80, columnHeight - bottom)
 -                VStack(spacing: 0) {
 +                // Phone / short columns: keep one continuous strip (no top/bottom split).
-+                // Tall mixer columns keep the fixed fader bay under a scrollable upper section.
 +                let useSingleSection = columnHeight < 520
 +                if useSingleSection {
                      ScrollView(.vertical, showsIndicators: true) {
