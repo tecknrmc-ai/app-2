@@ -32,14 +32,43 @@ enum ArrangeTool: String {
 @MainActor
 @Observable
 final class CoachStore {
+    let sync = DAWSyncCoordinator()
     var onboarded = false
     /// True after the startup menu hands the session to the studio, pad, or a saved project.
     var sessionOpen = false
+    /// iPad desktop full screen. Mac uses the window's own full-screen animation.
+    var desktopFullScreen = false
     var pianoFromPad = false
+    /// Inside RMPad: swap the pad grid for an on-page piano without leaving the pad shell.
+    var padPianoMode = false
+    /// Computer-keyboard → piano mapping (A/W/S/E/D/F…), mainly for macOS.
+    var padQuickKeys = false
+    /// Mac RMPad page: show the 1–8 key map. Number keys play the pads either way.
+    var padKeyControl = false
+    /// Earphones, interface, or nothing. Refreshed when the studio opens and when record is pressed.
+    var captureInputs: [StudioAudio.CaptureInput] = []
+    var captureKind = "None"
+    var captureName = "Plug in earphones or an interface"
+    var selectedCaptureID = ""
+    /// Set when the user picks an input on the strip. Nil follows earphones, then the computer mic.
+    var captureUserID: String?
+    var seenEarphoneID = ""
+    /// Arrangement side strip. C toggles it.
+    var studioChannelOpen = true
+    /// M splits the arrangement: studio on top, mixer on the bottom.
+    var studioMixerSplit = false
+    /// "vocal" lays the mic on a vocal track. "instrument" lays the interface on an instrument track.
+    var externalRecordLane = "vocal"
+    /// Keys currently held on the Mac computer keyboard.
+    var heldComputerKeys: Set<Character> = []
+    /// Pad slots currently held from the Mac number keys.
+    var heldPadKeys: Set<Int> = []
     /// Startup RMPad stays on the pad and piano. It does not open the full studio.
     var padSession = false
     /// RMArrangement strip under the full RMPad / piano page. Closed until the user opens it.
     var showPadArrangement = false
+    /// Pad subgroup mixer on the RMPad arrangement page.
+    var showPadGroupMixer = false
     var showSequencer = false
     /// Length of the step loop. Independent of the song length. Starts as an 8-bar cycle.
     var seqBars = 8
@@ -59,7 +88,7 @@ final class CoachStore {
     var xp = 320
     var streak = 9
     var lastOpenDay = ""
-    var tab: CoachTab = .coach
+    var tab: CoachTab = .studio
     var dawLandscape = false {
         didSet {
             if padSession, dawLandscape { dawLandscape = false }
@@ -73,9 +102,31 @@ final class CoachStore {
     var padFull = false
     var pianoFull = false
     var pianoPatch = "Real Grand Piano" {
-        didSet { audio.loadPianoBank(pianoBankFile(pianoPatch)) }
+        didSet {
+            if let plugin = AUHostManager.shared.instruments.first(where: { $0.name == pianoPatch && AUHostManager.shared.isElectricPiano($0) }) {
+                audio.useHostedInstrument(plugin.id)
+                return
+            }
+            audio.useHostedInstrument(nil)
+            // Huge SF2 banks must not load on the click path — that froze macOS.
+            let file = pianoBankFile(pianoPatch)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                self?.audio.loadPianoBank(file)
+            }
+        }
     }
     var pianoOctave = 4
+    /// Semitone transpose for live keyboard (−12…+12). Z / X nudge this.
+    var pianoTranspose = 0
+    /// Fine tune bar 0…1 (0.5 = concert pitch).
+    var pianoTune = 0.5 {
+        didSet { audio.setPianoPerformance(tune: Float(pianoTune), mod: Float(pianoMod)) }
+    }
+    /// Modulation bar 0…1 — opens filter / expression.
+    var pianoMod = 0.14 {
+        didSet { audio.setPianoPerformance(tune: Float(pianoTune), mod: Float(pianoMod)) }
+    }
     var pianoCategory = "All"
     var pianoFilter = 1.0 {
         didSet { audio.setPianoTone(cutoff: Float(pianoFilter), reverb: Float(pianoReverb)) }
@@ -99,7 +150,11 @@ final class CoachStore {
     var countPunchBeat = -1
     /// Shared by the studio arrangement and the RMPad arrangement.
     var arrangeTool: ArrangeTool = .arrow
+    /// Held while a knob or fader is under the pointer, so the page does not scroll.
+    var controlHeld = false
     var arrangeSelection: Set<String> = []
+    /// Active automation lane kind for the arrangement editor.
+    var automationKind: AutomationKind = .volume
     var noteEditTrackID: String?
     var toast: String?
     var plan = "pro"
@@ -120,8 +175,11 @@ final class CoachStore {
     var tracks = CoachCatalog.seedTracks()
     var selectedTrackId = "trk-lead"
     var bpm = 142
-    var playhead = 1.0
+    /// Painted by a clock, not by SwiftUI. Observing this redrew the whole studio every frame.
+    @ObservationIgnored var playhead = 1.0
     var songBars = 16
+    var songSections: [SongMark] = []
+    var sectionDraft = "Intro"
     var clickOn = true
     var loopOn = false
     /// Left locator in playhead units. Bar 0 on screen is 1.
@@ -130,7 +188,7 @@ final class CoachStore {
     var loopBars = 4.0
     var countInOn = false
     var countInBars = 1
-    var countIn = 0
+    @ObservationIgnored var countIn = 0
     var countInBar = 0
     var countingIn = false
     var selectedNoteId: String?
@@ -140,8 +198,8 @@ final class CoachStore {
     var selectedPad = 0
     var userPadSounds: [UserPadSound] = []
     var importingPadSound = false
-    var meter = MeterState()
-    var stripMeters: [String: MeterState] = [:]
+    @ObservationIgnored var meter = MeterState()
+    @ObservationIgnored var stripMeters: [String: MeterState] = [:]
     var takes: [VocalTake] = []
 
     var preampId = "neve-1073"
@@ -159,7 +217,9 @@ final class CoachStore {
     var pendingKind: TrackKind = .vocal
     var pendingStereo = false
     var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
     private var undoStack: [(tracks: [DawTrack], songBars: Int)] = []
+    private var redoStack: [(tracks: [DawTrack], songBars: Int)] = []
     private var lastRemember = Date.distantPast
     var tuneKey = "F"
     var tuneScale = "Minor"
@@ -167,19 +227,68 @@ final class CoachStore {
     var formant = 0
     var clickGain = 0.75
     var importingStems = false
+    var importingPlugin = false
+    /// Arrangement upload. Lives on the root so the phone and Mac pickers are not dismissed by a menu.
+    var importingArrangement = false
+    /// Files waiting for the arrangement “new track or existing audio track” choice.
+    var pendingArrangementAudio: [StagedArrangementAudio] = []
     var selectedClipId: String?
     var tunerPreset = 0
     var tunerSpeed = 95
     var xcodeTab = "disk"
     var subview: DawSub = .timeline
+    /// Studio arrangement number keys: 1 master strip, 2 mixer, 3 RMPad, 4 piano.
+    var studioNumberKey = 0
+    var mixerAutotuneEditID: String?
+
+    var studioKeysActive: Bool {
+        sessionOpen && tab != .brands && padFull == false && padSession == false && pianoFull == false
+    }
+
+    /// Space and R can arrive from the Mac key monitor and from SwiftUI in the same turn.
+    private var lastTransportKey = 0.0
+
+    func claimTransportKey() -> Bool {
+        let now = Date().timeIntervalSinceReferenceDate
+        if now - lastTransportKey < 0.25 { return false }
+        lastTransportKey = now
+        return true
+    }
+
+    func handleStudioNumberKey(_ key: Int) {
+        studioNumberKey = key
+    }
 
     var songTitle = "Untitled Project"
+    var pendingSessionTitle: String?
+    var pendingSessionBPM: Int?
+    var pendingSessionKey: String?
+    var pendingSessionScale: String?
+    /// Core Audio output device id (0 = system default).
+    var playbackDeviceID: UInt32 = 0
+    /// Cached so arrangement menus never enumerate Core Audio on every SwiftUI refresh.
+    var playbackDevices: [StudioAudio.PlaybackDevice] = [
+        .init(id: 0, name: "System Default", kind: "Computer Speakers")
+    ]
+
+    /// Top-right title: Untitled until the user names/saves the song.
+    var displaySongTitle: String {
+        let trimmed = songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.compare("Untitled Project", options: .caseInsensitive) == .orderedSame {
+            return "Untitled"
+        }
+        return trimmed
+    }
     var lyrics = CoachCatalog.seedLyrics()
     var contributors = CoachCatalog.seedWriters()
 
     var projects: [ProjectBundle] = []
     var currentProjectId = "proj_default_01"
     var diskStatus = "DISK SYNCED"
+    var saveProgress: Double = 0
+    var showSaveExporter = false
+    var saveExportData = Data()
+    var saveExportName = "Untitled"
     var metaBytes = 0
     var stemBytes = 0
 
@@ -219,6 +328,8 @@ final class CoachStore {
     @ObservationIgnored private let stemsURL: URL
     @ObservationIgnored private let padsURL: URL
     @ObservationIgnored private let stateURL: URL
+    @ObservationIgnored private let templatesURL: URL
+    var sessionTemplates: [ProjectBundle] = []
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -228,17 +339,34 @@ final class CoachStore {
         stemsURL = base.appendingPathComponent("stems", isDirectory: true)
         padsURL = base.appendingPathComponent("pads", isDirectory: true)
         stateURL = base.appendingPathComponent("state.json")
-        try? FileManager.default.createDirectory(at: beatsURL, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: stemsURL, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: padsURL, withIntermediateDirectories: true)
-        loadUserPadSounds()
-        if !load() { seed() }
-        sanitizeProjects()
-        sanitizeLegacyProfiles()
-        ready = true
-        touchStreak()
+        templatesURL = base.appendingPathComponent("templates.json")
+        // Directory creates + JSON load run after the first frame so the window can open on Mac/Lexar.
         audio.onStep = { [weak self] step in
             self?.beatStep = step
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await Task.yield()
+            try? FileManager.default.createDirectory(at: self.beatsURL, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: self.stemsURL, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: self.padsURL, withIntermediateDirectories: true)
+            await Task.yield()
+            self.loadUserPadSounds()
+            if self.load() == false { self.seed() }
+            self.sanitizeProjects()
+            self.loadSessionTemplates()
+            self.loadExternalSaves()
+            self.sanitizeLegacyProfiles()
+            self.ready = true
+            self.touchStreak()
+            self.refreshPlaybackDevices()
+        }
+    }
+
+    func refreshPlaybackDevices() {
+        playbackDevices = audio.listPlaybackDevices()
+        if playbackDevices.contains(where: { $0.id == playbackDeviceID }) == false {
+            playbackDeviceID = 0
         }
     }
 
@@ -296,8 +424,8 @@ final class CoachStore {
         var list: [Mission] = []
         if let adaptive { list.append(adaptive) }
         list.append(Mission(id: "m1", title: "Check booth gain (−12 to −6 dBFS)", xp: 45, tab: .studio))
-        list.append(Mission(id: "m2", title: "Finish pages 1–3 of the 90-day season", xp: 50, tab: .season))
-        list.append(Mission(id: "m3", title: "Confirm the DDEX AI disclosure and ISRC", xp: 35, tab: .release))
+        list.append(Mission(id: "m2", title: "Lay a pad loop on RMPad", xp: 50, tab: .brands))
+        list.append(Mission(id: "m3", title: "Arrange and export a take", xp: 35, tab: .studio))
         return list
     }
 
@@ -325,7 +453,7 @@ final class CoachStore {
         toast = message
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(nanoseconds: 1_150_000_000)
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
@@ -363,48 +491,86 @@ final class CoachStore {
     }
 
     var arrangementTracks: [DawTrack] {
-        tracks.filter { $0.parentId == nil || padLanesOpen }
+        tracks.filter { track in
+            if track.id.hasPrefix("grp-") || track.id.hasPrefix("trk-group-") { return false }
+            return track.parentId == nil || padLanesOpen
+        }
+    }
+
+    /// Studio arrangement shows the RMPad group as one track. Pad lanes, group masters, and the master bus stay off this page.
+    var studioArrangementTracks: [DawTrack] {
+        tracks.filter { track in
+            if track.id == "trk-master" || track.id.hasPrefix("trk-pad-") || track.id.hasPrefix("grp-") || track.id.hasPrefix("trk-group-") { return false }
+            return track.parentId == nil
+        }
+    }
+
+    /// Mixer strips exclude nested pad children.
+    var mixerTracks: [DawTrack] {
+        tracks.filter { $0.parentId == nil }
     }
 
     func openPadScreen() {
-        ensurePadTracks()
         padFull = true
         arrangementFull = false
         pianoFull = false
+        padPianoMode = false
         dawLandscape = false
         showPadArrangement = false
         tab = .brands
         sessionOpen = true
         onboarded = true
+        Task { @MainActor in
+            await waitUntilReady()
+            await Task.yield()
+            ensurePadTracks()
+        }
     }
 
-    func startNewFile() {
+    func openPadGroupMixer() {
+        openPadScreen()
+        showPadArrangement = true
+        showPadGroupMixer = true
+    }
+
+    func openArrangementStudio() {
         padSession = false
         showPadArrangement = false
-        blankProject()
         padFull = false
         pianoFull = false
+        padPianoMode = false
         arrangementFull = true
         tab = .studio
+        dawLandscape = false
+        showProjects = false
         onboarded = true
         sessionOpen = true
     }
 
+    func startNewFile() {
+        // Flip the shell first so macOS does not sit frozen while audio/project work runs.
+        padSession = false
+        showPadArrangement = false
+        padFull = false
+        pianoFull = false
+        padPianoMode = false
+        padQuickKeys = false
+        arrangementFull = true
+        tab = .studio
+        dawLandscape = false
+        showProjects = false
+        onboarded = true
+        sessionOpen = true
+        Task { @MainActor in
+            await waitUntilReady()
+            await Task.yield()
+            blankProject()
+        }
+    }
+
     /// Menu RMPad: full pad page. Arrangement stays closed until the user opens RMArrangement.
     func startPadMenu() {
-        stopTransport(rewind: true)
-        capture()
-        var bundle = makeBundle(id: "proj_\(UUID().uuidString)", title: "RMPad")
-        bundle.bpm = 120
-        bundle.key = "C"
-        bundle.scale = "Minor"
-        bundle.tracks = CoachCatalog.blankTracks()
-        bundle.lyrics = Lyrics(hook: "", verse1: "", bridge: "")
-        bundle.contributors = []
-        bundle.takes = []
-        projects.insert(bundle, at: 0)
-        apply(bundle)
-        ensurePadTracks()
+        // Navigate on the click. Never prepare AVAudioEngine here — that froze the Mac pad page.
         padSession = true
         seqBars = 8
         seqGrid = Array(repeating: [], count: 8)
@@ -412,13 +578,47 @@ final class CoachStore {
         pianoFromPad = true
         padFull = true
         pianoFull = false
+        padPianoMode = false
+        padQuickKeys = false
         arrangementFull = false
         showPadArrangement = false
         dawLandscape = false
         tab = .brands
         showProjects = false
+        showSequencer = false
         onboarded = true
         sessionOpen = true
+        Task { @MainActor in
+            await waitUntilReady()
+            await Task.yield()
+            if playingBeatId != nil || isRecording || countingIn {
+                stopTransport(rewind: true)
+            }
+            await Task.yield()
+            capture()
+            var bundle = makeBundle(id: "proj_\(UUID().uuidString)", title: "RMPad")
+            bundle.bpm = 120
+            bundle.key = "C"
+            bundle.scale = "Minor"
+            bundle.tracks = CoachCatalog.blankTracks()
+            bundle.lyrics = Lyrics(hook: "", verse1: "", bridge: "")
+            bundle.contributors = []
+            bundle.takes = []
+            projects.insert(bundle, at: 0)
+            await Task.yield()
+            apply(bundle)
+            await Task.yield()
+            ensurePadTracks()
+        }
+    }
+
+    @MainActor
+    private func waitUntilReady() async {
+        var spins = 0
+        while ready == false, spins < 200 {
+            await Task.yield()
+            spins += 1
+        }
     }
 
     /// Close RMPad window and show arrangement-only studio.
@@ -427,26 +627,171 @@ final class CoachStore {
         padFull = false
         pianoFull = false
         pianoFromPad = false
+        padPianoMode = false
+        padQuickKeys = false
         showPadArrangement = false
         arrangementFull = true
         tab = .studio
     }
 
     func openPianoScreen() {
-        pianoFromPad = padFull || padSession
-        ensurePianoTrack()
+        // From RMPad / pad session: keep the pad chrome and swap only the pad grid.
+        if padSession || padFull || padPianoMode {
+            openPadPianoSurface()
+            return
+        }
+        pianoFromPad = false
         pianoFull = true
         padFull = false
+        padPianoMode = false
+        padMapSlot = nil
+        padQuickKeys = false
         arrangementFull = false
         dawLandscape = false
         showPadArrangement = false
         tab = .studio
         sessionOpen = true
         onboarded = true
+        Task { @MainActor in
+            await Task.yield()
+            ensurePianoTrack()
+        }
+    }
+
+    /// Swap the RMPad pad grid for a playable keyboard (same page).
+    func openPadPianoSurface(mapSlot: Int? = nil) {
+        if let mapSlot { padMapSlot = mapSlot }
+        pianoFromPad = true
+        padPianoMode = true
+        pianoFull = false
+        arrangementFull = false
+        dawLandscape = false
+        if padSession == false {
+            padFull = true
+            tab = .brands
+        }
+        sessionOpen = true
+        onboarded = true
+        Task { @MainActor in
+            await Task.yield()
+            ensurePianoTrack()
+        }
+    }
+
+    func closePadPianoSurface() {
+        padPianoMode = false
+        padQuickKeys = false
+        releaseHeldComputerKeys()
+        padMapSlot = nil
+        pianoHeld = 0
+        pianoLastMidi = nil
+    }
+
+    func togglePadQuickKeys() {
+        if padPianoMode == false { openPadPianoSurface() }
+        padQuickKeys.toggle()
+        if padQuickKeys == false { releaseHeldComputerKeys() }
+    }
+
+    /// Mac piano pages. Turns the computer keyboard into a Logic-style piano without leaving the page.
+    func toggleComputerKeyboard() {
+        padQuickKeys.toggle()
+        if padQuickKeys {
+            audio.warmUpIfNeeded()
+        } else {
+            releaseHeldComputerKeys()
+        }
+    }
+
+    /// Mac RMPad page. Opens the 1–8 key map. The number keys keep playing the pads.
+    func togglePadKeyControl() {
+        padKeyControl.toggle()
+        if padKeyControl {
+            audio.warmUpIfNeeded()
+        } else {
+            heldPadKeys.removeAll()
+        }
+    }
+
+    func releaseHeldComputerKeys() {
+        for key in heldComputerKeys {
+            if let midi = pianoMidi(forQuickKey: key) { releasePiano(midi: midi) }
+        }
+        heldComputerKeys.removeAll()
+    }
+
+    var padsFromNumberKeys: Bool {
+        sessionOpen && (padFull || padSession || padKeyControl) && pianoFull == false && padPianoMode == false
+    }
+
+    var pianoComputerLive: Bool {
+        sessionOpen && padQuickKeys && (pianoFull || padPianoMode)
+    }
+
+    /// Returns true when the Mac key was used for a pad, the computer piano, or a studio shortcut.
+    func handleComputerKeyDown(_ characters: String, isRepeat: Bool) -> Bool {
+        let onPiano = pianoFull || padPianoMode
+        if characters == " " && sessionOpen && onPiano == false {
+            if isRepeat { return true }
+            guard claimTransportKey() else { return true }
+            toggleArrangement()
+            return true
+        }
+        if characters == "r" {
+            if onPiano { return true }
+            guard studioKeysActive else { return false }
+            if isRepeat { return true }
+            guard claimTransportKey() else { return true }
+            toggleRecord()
+            return true
+        }
+        if studioKeysActive && (characters == "c" || characters == "m") {
+            if isRepeat { return true }
+            if characters == "c" {
+                studioChannelOpen.toggle()
+            } else {
+                studioMixerSplit.toggle()
+                if studioMixerSplit { subview = .timeline }
+            }
+            return true
+        }
+        if padsFromNumberKeys, let digit = Int(characters), (1...8).contains(digit) {
+            heldPadKeys.insert(digit)
+            playPad(slot: digit - 1, velocity: 0.9)
+            return true
+        }
+        guard pianoComputerLive, let key = characters.lowercased().first else { return false }
+        if key == "z", isRepeat == false {
+            nudgeTranspose(-1)
+            return true
+        }
+        if key == "x", isRepeat == false {
+            nudgeTranspose(1)
+            return true
+        }
+        guard let midi = pianoMidi(forQuickKey: key) else {
+            if let digit = Int(String(key)), (1...8).contains(digit) { return true }
+            return false
+        }
+        if isRepeat || heldComputerKeys.contains(key) { return true }
+        heldComputerKeys.insert(key)
+        playPiano(midi: midi, velocity: 0.9)
+        return true
+    }
+
+    func handleComputerKeyUp(_ characters: String) -> Bool {
+        if let digit = Int(characters), heldPadKeys.remove(digit) != nil { return true }
+        guard let key = characters.lowercased().first, heldComputerKeys.remove(key) != nil else { return false }
+        if let midi = pianoMidi(forQuickKey: key) { releasePiano(midi: midi) }
+        return true
     }
 
     /// Back from piano to RMPad when opened from the pad; otherwise arrangement-only.
     func closePianoScreen() {
+        if padPianoMode {
+            closePadPianoSurface()
+            return
+        }
         pianoFull = false
         padMapSlot = nil
         if padSession || pianoFromPad {
@@ -610,6 +955,8 @@ final class CoachStore {
 
     /// Starts the arrangement clock. Pad recording uses an empty timeline, so playback can run with only the metronome.
     private func startArrangement(allowEmpty: Bool) {
+        warmStudioAudio()
+        _ = audio.setPlaybackDevice(id: playbackDeviceID)
         playhead = max(1, playhead)
         if loopOn, playhead >= loopEnd {
             playhead = loopStart
@@ -624,9 +971,9 @@ final class CoachStore {
             clickOn = true
         } else {
             let started = audio.playStrips(voices)
-            if started == 0, allowEmpty == false {
+            if started == 0 {
                 flash("Couldn't open the audio on the strips")
-                return
+                if allowEmpty == false { return }
             }
         }
         playingBeatId = "arrangement"
@@ -656,8 +1003,25 @@ final class CoachStore {
         loopOn = true
     }
 
+    func grabControl() {
+        if controlHeld == false {
+            remember()
+            controlHeld = true
+        }
+    }
+
+    func releaseControl() {
+        let wasHeld = controlHeld
+        controlHeld = false
+        if wasHeld { scheduleSave() }
+    }
+
     func pickTrack(_ id: String) {
         selectedTrackId = id
+        if id.hasPrefix("trk-pad-"), let slot = Int(id.dropFirst("trk-pad-".count)) {
+            selectedPad = slot
+        }
+        sync.selectedTrackID = id
         switch arrangeTool {
         case .arrow:
             arrangeSelection = [id]
@@ -693,6 +1057,7 @@ final class CoachStore {
         for (offset, index) in slotIndexes.enumerated() {
             tracks[index] = order[offset]
         }
+        reindexChannelNumbers()
         scheduleSave()
     }
 
@@ -710,6 +1075,7 @@ final class CoachStore {
             guard tracks.indices.contains(dest), tracks[dest].id != "trk-master" else { return }
             remember()
             tracks.swapAt(index, dest)
+            reindexChannelNumbers()
             scheduleSave()
         }
     }
@@ -726,6 +1092,109 @@ final class CoachStore {
 
     func setLoopLength(_ bars: Int) {
         setLoop(start: loopStart, bars: Double(bars))
+    }
+
+    func toggleTrackAutomation(_ id: String) {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[index].showAutomation.toggle()
+        if tracks[index].showAutomation {
+            selectedTrackId = id
+            arrangeSelection = [id]
+        }
+    }
+
+    /// Turns this track's lane on and writes the chosen volume, speed, or effect curve.
+    func armTrackAutomation(_ id: String, kind: AutomationKind, effect: AutomationEffect? = nil) {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        automationKind = kind
+        if let effect {
+            tracks[index].automationFX = effect
+        }
+        tracks[index].showAutomation = true
+        selectedTrackId = id
+        arrangeSelection = [id]
+        scheduleSave()
+    }
+
+    func setAutomationKind(_ kind: AutomationKind) {
+        automationKind = kind
+    }
+
+    func setAutomationEffect(_ effect: AutomationEffect, trackID: String? = nil) {
+        let id = trackID ?? selectedTrackId
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[index].automationFX = effect
+        scheduleSave()
+    }
+
+    func automationBaseline(for kind: AutomationKind) -> Double {
+        switch kind {
+        case .volume: return 1
+        case .speed: return 0.5
+        case .effect: return 0
+        }
+    }
+
+    func automationValue(trackID: String, kind: AutomationKind, at bar: Double) -> Double {
+        guard let track = tracks.first(where: { $0.id == trackID }) else {
+            return automationBaseline(for: kind)
+        }
+        return interpolateAutomation(track.automationPoints(for: kind), at: bar, baseline: automationBaseline(for: kind))
+    }
+
+    func upsertAutomationPoint(trackID: String, kind: AutomationKind, bar: Double, value: Double, pointID: String? = nil) {
+        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        remember()
+        var points = tracks[index].automationPoints(for: kind)
+        let snappedBar = max(1, (bar * 4).rounded() / 4)
+        let clamped = min(1, max(0, value))
+        if let pointID, let hit = points.firstIndex(where: { $0.id == pointID }) {
+            points[hit].bar = snappedBar
+            points[hit].value = clamped
+        } else if let near = points.firstIndex(where: { abs($0.bar - snappedBar) < 0.12 }) {
+            points[near].bar = snappedBar
+            points[near].value = clamped
+        } else {
+            points.append(TrackAutomationPoint(id: pointID ?? "ap-\(UUID().uuidString)", bar: snappedBar, value: clamped))
+        }
+        tracks[index].setAutomationPoints(points, for: kind)
+        scheduleSave()
+    }
+
+    func moveAutomationPoint(trackID: String, kind: AutomationKind, pointID: String, bar: Double, value: Double) {
+        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        var points = tracks[index].automationPoints(for: kind)
+        guard let hit = points.firstIndex(where: { $0.id == pointID }) else { return }
+        points[hit].bar = max(1, (bar * 4).rounded() / 4)
+        points[hit].value = min(1, max(0, value))
+        tracks[index].setAutomationPoints(points, for: kind)
+    }
+
+    func removeAutomationPoint(trackID: String, kind: AutomationKind, pointID: String) {
+        guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        remember()
+        var points = tracks[index].automationPoints(for: kind)
+        points.removeAll { $0.id == pointID }
+        tracks[index].setAutomationPoints(points, for: kind)
+        scheduleSave()
+    }
+
+    private func interpolateAutomation(_ points: [TrackAutomationPoint], at bar: Double, baseline: Double) -> Double {
+        let ordered = points.sorted { $0.bar < $1.bar }
+        guard let first = ordered.first else { return baseline }
+        if bar <= first.bar { return first.value }
+        guard let last = ordered.last else { return baseline }
+        if bar >= last.bar { return last.value }
+        for index in 0..<(ordered.count - 1) {
+            let left = ordered[index]
+            let right = ordered[index + 1]
+            if bar >= left.bar, bar <= right.bar {
+                let span = max(0.0001, right.bar - left.bar)
+                let t = (bar - left.bar) / span
+                return left.value + (right.value - left.value) * t
+            }
+        }
+        return baseline
     }
 
     func setVocalTune(_ on: Bool) {
@@ -821,6 +1290,8 @@ final class CoachStore {
         showSequencer = false
         showPadArrangement = false
         pianoFull = false
+        padPianoMode = false
+        padQuickKeys = false
         showProjects = false
         sessionOpen = false
     }
@@ -834,6 +1305,11 @@ final class CoachStore {
 
     func nudgeOctave(_ delta: Int) {
         pianoOctave = min(5, max(1, pianoOctave + delta))
+    }
+
+    /// Z = transpose down, X = transpose up (live keyboard).
+    func nudgeTranspose(_ delta: Int) {
+        pianoTranspose = min(12, max(-12, pianoTranspose + delta))
     }
 
     func cycleCountIn() {
@@ -858,6 +1334,7 @@ final class CoachStore {
         lastRemember = now
         undoStack.append((tracks, songBars))
         if undoStack.count > 40 { undoStack.removeFirst() }
+        redoStack.removeAll()
     }
 
     func undo() {
@@ -865,21 +1342,53 @@ final class CoachStore {
             flash("Nothing to undo")
             return
         }
+        redoStack.append((tracks, songBars))
         tracks = last.tracks
         songBars = last.songBars
+        restoreHistorySelection()
+        flash("Undone")
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else {
+            flash("Nothing to redo")
+            return
+        }
+        undoStack.append((tracks, songBars))
+        tracks = next.tracks
+        songBars = next.songBars
+        restoreHistorySelection()
+        flash("Redone")
+    }
+
+    private func restoreHistorySelection() {
         if tracks.contains(where: { $0.id == selectedTrackId }) == false {
             selectedTrackId = tracks.first?.id ?? "trk-master"
         }
+        if let clipID = selectedClipId, tracks.contains(where: { $0.clips.contains { $0.id == clipID } }) == false {
+            selectedClipId = nil
+        }
+        sync.pullFromStore(syncAudio: false)
+        sync.selectedTrackID = selectedTrackId
         pushMix()
         refreshStripMeters()
         scheduleSave()
-        flash("Undid the last step")
     }
 
     func updateTrack(_ id: String, _ patch: (inout DawTrack) -> Void) {
         guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
-        remember()
+        if controlHeld == false { remember() }
+        let beforeDb = tracks[index].faderDb
         patch(&tracks[index])
+        if tracks[index].id.hasPrefix("trk-group-"), let group = Int(tracks[index].id.dropFirst("trk-group-".count)) {
+            let delta = tracks[index].faderDb - beforeDb
+            if abs(delta) > 0.001 {
+                for member in tracks.indices where tracks[member].groupIndex == group {
+                    tracks[member].faderDb = min(6, max(-60, tracks[member].faderDb + delta))
+                    sync.mirrorTrack(tracks[member])
+                }
+            }
+        }
         if let slot = padSlot(id), padChannels.indices.contains(slot) {
             let db = tracks[index].faderDb
             padChannels[slot].volume = db <= -59 ? 0 : pow(10, db / 20)
@@ -887,7 +1396,8 @@ final class CoachStore {
         }
         pushMix()
         refreshStripMeters()
-        scheduleSave()
+        sync.mirrorTrack(tracks[index])
+        if controlHeld == false { scheduleSave() }
     }
 
     func beginArrangementEdit() { remember() }
@@ -1026,12 +1536,36 @@ final class CoachStore {
         setSongBars(songBars + delta)
     }
 
-    func setSongBars(_ count: Int) {
+    func setSongBars(_ count: Int, recordUndo: Bool = true, adjustClips: Bool = true) {
         let next = min(128, max(4, count))
         let previous = songBars
         guard next != previous else { return }
-        remember()
+        if recordUndo { remember() }
         songBars = next
+        if adjustClips {
+            applySongLength(from: previous, to: next)
+        } else if playhead > Double(next) + 1 {
+            playhead = Double(next) + 1
+        }
+        let song = Double(songBars)
+        loopBars = min(song, max(4, loopBars))
+        if loopStart + loopBars > song + 1 {
+            loopStart = max(1, song + 1 - loopBars)
+        }
+        ensureSeqGrid()
+        if adjustClips { scheduleSave() }
+    }
+
+    /// Applies clip grow or trim once, after the ruler drag settles, so the playhead does not chase every tick.
+    func finishSongBarsDrag(from original: Int) {
+        let start = min(128, max(4, original))
+        guard start != songBars else { return }
+        applySongLength(from: start, to: songBars)
+        scheduleSave()
+    }
+
+    private func applySongLength(from previous: Int, to next: Int) {
+        guard next != previous else { return }
         if next > previous {
             let added = Double(next - previous)
             for trackIndex in tracks.indices {
@@ -1060,13 +1594,6 @@ final class CoachStore {
             }
             if playhead > limit { playhead = limit }
         }
-        let song = Double(songBars)
-        loopBars = min(song, max(4, loopBars))
-        if loopStart + loopBars > song + 1 {
-            loopStart = max(1, song + 1 - loopBars)
-        }
-        ensureSeqGrid()
-        scheduleSave()
     }
 
     /// Moves the arrangement playhead. Playback starts only from the play button.
@@ -1247,12 +1774,63 @@ final class CoachStore {
         let voices = stripVoices()
         guard !voices.isEmpty else { return }
         audio.setTempo(bpm)
-        let started = audio.playStrips(voices)
+        let started = audio.playStrips(voices, silenceClick: false)
         guard started > 0 else { return }
         playingBeatId = "arrangement"
         pushMix()
+        applyLiveAutomation()
         audio.setClick(on: clickOn, gain: clickGain, bpm: bpm, playhead: playhead, playing: true)
         refreshClock()
+    }
+
+    /// Soft loop wrap: retarget strip files to the new playhead without stopping the click clock.
+    private func retargetArrangementLoop() {
+        let voices = stripVoices()
+        if voices.isEmpty == false {
+            audio.retargetStrips(voices)
+        }
+        pushMix()
+        applyLiveAutomation()
+    }
+
+    private func applyLiveAutomation() {
+        let soloed = tracks.contains { $0.solo && $0.id != "trk-master" }
+        for track in tracks where track.id != "trk-master" {
+            let audible = track.mute == false && (soloed == false || track.solo)
+            let volumeAuto = automationValue(trackID: track.id, kind: .volume, at: playhead)
+            let speedAuto = automationValue(trackID: track.id, kind: .speed, at: playhead)
+            let fxAuto = automationValue(trackID: track.id, kind: .effect, at: playhead)
+            let base = audible ? Float(min(1.4, CoachFormat.linear(db: track.faderDb))) : 0
+            var gain = base * Float(volumeAuto)
+            switch track.automationFX {
+            case .filter, .eq:
+                gain *= Float(0.35 + 0.65 * fxAuto)
+            case .reverb, .chorus:
+                gain *= Float(max(0.25, 1 - fxAuto * 0.35))
+            case .echo, .delay:
+                gain *= Float(max(0.3, 1 - fxAuto * 0.25))
+            case .compressor:
+                gain *= Float(1 + fxAuto * 0.2)
+            case .distortion:
+                gain *= Float(1 + fxAuto * 0.35)
+            }
+            if track.insertFX.contains(where: { $0 == "Compressor" }) { gain *= 1.15 }
+            if track.insertFX.contains(where: { $0 == "Distortion" }) { gain *= 1.25 }
+            if track.insertFX.contains(where: { $0 == "Reverb" || $0 == "Chorus" }) { gain *= 0.9 }
+            audio.setStrip(trackID: track.id, volume: gain, pan: Float(max(-1, min(1, track.pan / 64))))
+            let rate = Float(0.5 + speedAuto)
+            audio.setStripRate(trackID: track.id, rate: rate)
+            if track.id == "trk-piano" || track.id.hasPrefix("trk-inst-") {
+                let cutoff = Float(0.2 + 0.8 * (track.automationFX == .filter || track.automationFX == .eq ? fxAuto : pianoFilter))
+                let wet = Float(track.automationFX == .reverb || track.automationFX == .chorus ? fxAuto : pianoReverb)
+                audio.setPianoTone(cutoff: cutoff, reverb: wet)
+            }
+            if track.insertFX.isEmpty == false {
+                audio.applyInsertStack(trackID: track.id, names: track.insertFX)
+            } else {
+                audio.setStripFX(trackID: track.id, effect: track.automationFX, amount: Float(fxAuto))
+            }
+        }
     }
 
     func duplicateClip(trackID: String, clipID: String) {
@@ -1341,7 +1919,6 @@ final class CoachStore {
 
     func playPad(slot: Int, velocity: Float = 1, capture: Bool = true) {
         guard padChannels.indices.contains(slot) else { return }
-        selectedPad = slot
         if let division = activePadQuantize(slot) {
             let target = inputGrid(playhead, division: division)
             let delay = (target - playhead) * (4 * 60 / Double(max(bpm, 1)))
@@ -1363,12 +1940,16 @@ final class CoachStore {
         let lane = padChannels[slot]
         let soloed = padChannels.contains { $0.solo }
         let audible = lane.mute == false && (soloed == false || lane.solo)
-        let gain = audible ? Float(lane.volume) * velocity : 0
+        let gain = audible ? Float(lane.volume) * velocity * rmpadGroupGain() : 0
+        // Play first, then paint meters — keeps the Mac key path snappy.
+        let file = lane.fileName.flatMap(resolvedPadURL)
+        if gain > 0.02 {
+            audio.playStudioPad(slot, velocity: gain, file: file, pan: Float(lane.pan), trimStart: lane.trimStart, trimEnd: lane.trimEnd)
+        }
+        selectedPad = slot
         padChannels[slot].peak = Double(velocity)
         padChannels[slot].peakedAt = Date()
         guard gain > 0.02 else { return }
-        let file = lane.fileName.flatMap(resolvedPadURL)
-        audio.playStudioPad(slot, velocity: gain, file: file, pan: Float(lane.pan), trimStart: lane.trimStart, trimEnd: lane.trimEnd)
         let punched = recordMode == "pads" && countPunchBeat >= 0 && audio.clickBeatNow + 0.03 >= Double(countPunchBeat)
         let recording = capture && recordMode == "pads" && ((isRecording && countingIn == false && recordStartedAt != nil) || punched)
         guard recording else { return }
@@ -1403,8 +1984,21 @@ final class CoachStore {
     }
 
     func openPadPiano(_ slot: Int) {
-        padMapSlot = slot
-        openPianoScreen()
+        pianoFull = false
+        showSequencer = false
+        openPadPianoSurface(mapSlot: slot)
+    }
+
+    /// Computer key → MIDI for Quick Keys (A=C … K=C+1), relative to `pianoOctave`.
+    func pianoMidi(forQuickKey key: Character) -> Int? {
+        let base = (pianoOctave + 1) * 12
+        let map: [Character: Int] = [
+            "a": 0, "w": 1, "s": 2, "e": 3, "d": 4,
+            "f": 5, "t": 6, "g": 7, "y": 8, "h": 9,
+            "u": 10, "j": 11, "k": 12
+        ]
+        guard let lowered = key.lowercased().first, let semi = map[lowered] else { return nil }
+        return base + semi
     }
 
     /// Plays a bank sound on the pad without replacing the loaded sample.
@@ -1414,30 +2008,80 @@ final class CoachStore {
         let file = fileName.flatMap(resolvedPadURL)
         padChannels[slot].peak = 0.9
         padChannels[slot].peakedAt = Date()
-        audio.playStudioPad(slot, velocity: Float(max(0.2, lane.volume)) * 0.9, file: file, pan: Float(lane.pan))
+        audio.playStudioPad(slot, velocity: Float(max(0.2, lane.volume)) * 0.9 * rmpadGroupGain(), file: file, pan: Float(lane.pan))
     }
 
-    func playPiano(midi: Int, velocity: Float) {
-        if let slot = padMapSlot, padChannels.indices.contains(slot) {
+    /// Pad lanes sum into the single RMPAD arrangement channel.
+    private func rmpadGroupGain() -> Float {
+        guard let group = tracks.first(where: { $0.id == "trk-rmpad" }) else { return 1 }
+        if group.mute || group.faderDb <= -59 { return 0 }
+        let arrangementSolo = tracks.contains {
+            $0.solo && $0.id != "trk-master" && $0.id.hasPrefix("trk-pad-") == false
+        }
+        if arrangementSolo && group.solo == false { return 0 }
+        return Float(min(1.4, CoachFormat.linear(db: group.faderDb)))
+    }
+
+    func playPiano(midi: Int, velocity: Float, hold: Bool = true) {
+        let sounded = midi + pianoTranspose
+        audio.setPianoPerformance(tune: Float(pianoTune), mod: Float(pianoMod))
+        if pianoFull { padMapSlot = nil }
+        if pianoFull == false, let slot = padMapSlot, padChannels.indices.contains(slot) {
             let file = padChannels[slot].fileName.flatMap(resolvedPadURL)
-            audio.playPitchedPad(slot, midi: midi, velocity: velocity * Float(max(0.2, padChannels[slot].volume)), file: file)
+            audio.playPitchedPad(slot, midi: sounded, velocity: velocity * Float(max(0.2, padChannels[slot].volume)), file: file)
         } else {
             audio.setPianoTone(cutoff: Float(pianoFilter), reverb: Float(pianoReverb))
-            audio.playPianoNote(midi, velocity: velocity * Float(0.55 + pianoFilter * 0.45), kind: pianoEngine(pianoPatch), filter: Float(pianoFilter), bankFile: pianoBankFile(pianoPatch))
+            audio.playPianoNote(
+                sounded,
+                velocity: velocity * Float(0.55 + pianoFilter * 0.45),
+                kind: pianoEngine(pianoPatch),
+                filter: Float(pianoFilter),
+                bankFile: pianoBankFile(pianoPatch),
+                hold: hold
+            )
         }
         pianoHeld += 1
-        pianoLastMidi = midi
+        pianoLastMidi = sounded
         let punched = recordMode == "piano" && countPunchBeat >= 0 && audio.clickBeatNow + 0.03 >= Double(countPunchBeat)
         guard isRecording, recordMode == "piano", recordStartedAt != nil || punched, countingIn == false || punched else { return }
         let start = quantizeDivision == nil ? playhead : gridBar(playhead)
-        pianoHits.append((midi: midi, start: start, velocity: velocity, end: -1))
+        pianoHits.append((midi: sounded, start: start, velocity: velocity, end: -1))
+    }
+
+    func renameTrack(_ id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.isEmpty == false, let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        tracks[index].name = trimmed
+        if id.hasPrefix("trk-pad-"), let slot = Int(id.dropFirst("trk-pad-".count)), padChannels.indices.contains(slot) {
+            padChannels[slot].name = trimmed
+        }
+        sync.mirrorTrack(tracks[index])
+        scheduleSave()
+    }
+
+    func setPlaybackOutput(_ deviceID: UInt32, announce: Bool = true) {
+        playbackDeviceID = deviceID
+        _ = audio.setPlaybackDevice(id: deviceID)
+        if playingBeatId == "arrangement" {
+            let voices = stripVoices()
+            if voices.isEmpty == false {
+                audio.playStrips(voices, silenceClick: false)
+            }
+        }
+        refreshPlaybackDevices()
+        guard announce else { return }
+        let label = playbackDevices.first(where: { $0.id == deviceID })?.name ?? "System Default"
+        flash("Audio out · \(label)")
     }
 
     func releasePiano(midi: Int) {
-        audio.releasePianoNote(midi)
+        let sounded = midi + pianoTranspose
+        audio.releasePianoNote(sounded)
+        // Also release the raw midi in case transpose changed while held.
+        if sounded != midi { audio.releasePianoNote(midi) }
         pianoHeld = max(0, pianoHeld - 1)
         guard recordStartedAt != nil, recordMode == "piano" else { return }
-        if let index = pianoHits.lastIndex(where: { $0.midi == midi && $0.end < 0 }) {
+        if let index = pianoHits.lastIndex(where: { ($0.midi == sounded || $0.midi == midi) && $0.end < 0 }) {
             pianoHits[index].end = gridBar(playhead)
         }
     }
@@ -1507,19 +2151,31 @@ final class CoachStore {
         }
     }
 
+    func importPlugins(_ urls: [URL]) {
+        let notes = urls.map { AUHostManager.shared.importUserFile($0) }
+        AUHostManager.shared.scan()
+        flash(notes.joined(separator: " "))
+    }
+
     private func pianoBankFile(_ name: String) -> String? {
         switch name {
         case "Upright Piano KW": return "UprightPianoKW.sf2"
         case "YDP Grand Piano": return "YDPGrandPiano.sf2"
-        default: return nil
+        default:
+            return AUHostManager.shared.importedSoundFonts().first { $0.name == name }?.fileName
         }
     }
 
     private func pianoEngine(_ name: String) -> String {
+        if AUHostManager.shared.instruments.contains(where: { $0.name == name && AUHostManager.shared.isElectricPiano($0) }) {
+            return "ep"
+        }
         switch name {
         case "Trap Horns", "Studio Trumpets", "Trumpets": return "brass"
         case "Orchestral Violins", "Violins": return "strings"
         case "Dark Trap Keys", "Crystal DX7", "Crystal", "Dark Keys": return "keys"
+        case "Tine Electric Piano": return "ep"
+        case "Reed Electric Piano": return "wurli"
         case "Trap Synth Lead", "Synth Lead": return "lead"
         case "Moog Sub 808", "Sub 808": return "bass"
         default: return "grand"
@@ -1671,31 +2327,47 @@ final class CoachStore {
         playPad(slot: slot, velocity: 0.9, capture: false)
     }
 
-    func importUserPadSounds(_ urls: [URL]) {
-        var added = 0
+    @discardableResult
+    func importUserPadSounds(_ urls: [URL], kind: String = "pad") -> [URL] {
+        var copies: [URL] = []
+        let bankKind = kind == "loop" ? "loop" : "pad"
         for url in urls {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let ext = url.pathExtension.isEmpty ? "caf" : url.pathExtension
-            let fileName = "pad-\(UUID().uuidString).\(ext)"
-            let destination = padsURL.appendingPathComponent(fileName)
-            do {
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    try FileManager.default.removeItem(at: destination)
-                }
-                try FileManager.default.copyItem(at: url, to: destination)
-            } catch {
-                continue
-            }
-            userPadSounds.insert(UserPadSound(name: url.deletingPathExtension().lastPathComponent, fileName: fileName), at: 0)
-            added += 1
+            guard let destination = storePlayableAudio(from: url, into: padsURL, prefix: "pad") else { continue }
+            let fileName = destination.lastPathComponent
+            userPadSounds.insert(UserPadSound(name: url.deletingPathExtension().lastPathComponent, fileName: fileName, kind: bankKind), at: 0)
+            copies.append(destination)
         }
-        guard added > 0 else {
+        guard copies.isEmpty == false else {
             flash("Could not add that sound")
-            return
+            return []
         }
         saveUserPadSounds()
-        flash(added == 1 ? "Sound added" : "\(added) sounds added")
+        let label = bankKind == "loop" ? "Loop" : "RMPad sound"
+        flash(copies.count == 1 ? "\(label) added to your sound bank" : "\(copies.count) \(label.lowercased())s added to your sound bank")
+        return copies
+    }
+
+    /// Loads a sound already stored in the user bank onto its own arrangement track.
+    func placeBankSoundOnArrangement(_ sound: UserPadSound) {
+        guard let url = resolvedPadURL(sound.fileName) else {
+            flash("That sound is missing from the bank")
+            return
+        }
+        importArrangementFiles([url])
+    }
+
+    /// Copies a pack's one-shots and loops into the user sound bank so they can be dragged onto the arrangement.
+    func installSoundPack(name: String, samples: [PadSample]) {
+        var added = 0
+        for sample in samples {
+            guard userPadSounds.contains(where: { $0.fileName == sample.storedName }) == false else { continue }
+            userPadSounds.insert(UserPadSound(name: sample.name, fileName: sample.storedName, kind: "loop"), at: 0)
+            added += 1
+        }
+        saveUserPadSounds()
+        flash(added == 0 ? "\(name) is already in your sound bank" : "\(name) downloaded to your sound bank")
     }
 
     func deleteUserPadSound(_ sound: UserPadSound) {
@@ -1906,6 +2578,79 @@ final class CoachStore {
         if selectedClipId == clipID { selectedClipId = nil }
     }
 
+    func assignGroup(_ trackID: String, group: Int?) {
+        guard trackID.hasPrefix("trk-group-") == false, trackID != "trk-master" else { return }
+        updateTrack(trackID) { $0.groupIndex = group }
+        if let group {
+            ensureGroupStrip(group)
+        }
+        pruneEmptyGroups()
+    }
+
+    func ensureGroupStrip(_ group: Int) {
+        let id = "trk-group-\(group)"
+        guard tracks.contains(where: { $0.id == id }) == false else { return }
+        let colors = ["F59E0B", "38BDF8", "A855F7", "10B981", "FF375F", "F472B6", "22D3EE", "FACC15", "818CF8", "FB7185"]
+        let track = DawTrack(
+            id: id,
+            num: "G\(group)",
+            name: "GROUP \(group)",
+            hex: colors[(group - 1) % colors.count],
+            faderDb: 0,
+            pan: 0,
+            mute: false,
+            solo: false,
+            arm: false,
+            tuned: false,
+            kind: .bus,
+            stereo: true,
+            clips: []
+        )
+        if let master = tracks.firstIndex(where: { $0.id == "trk-master" }) {
+            tracks.insert(track, at: master)
+        } else {
+            tracks.append(track)
+        }
+        reindexChannelNumbers()
+        sync.pullFromStore(syncAudio: false)
+    }
+
+    private func pruneEmptyGroups() {
+        let used = Set(tracks.compactMap(\.groupIndex))
+        let before = tracks.count
+        tracks.removeAll { track in
+            guard track.id.hasPrefix("trk-group-"), let group = Int(track.id.dropFirst("trk-group-".count)) else { return false }
+            return used.contains(group) == false
+        }
+        if tracks.count != before {
+            sync.pullFromStore(syncAudio: false)
+        }
+    }
+
+    func addSongSection(at bar: Int, bars: Int = 8) {
+        let names = ["Intro", "Verse", "Hook", "Bridge", "Drop"]
+        let colors = ["F59E0B", "38BDF8", "FF375F", "A855F7", "10B981"]
+        let index = songSections.count
+        let start = min(max(1, bar), max(1, songBars))
+        let length = min(max(1, bars), max(1, songBars - start + 1))
+        songSections.append(SongMark(id: "sec-\(UUID().uuidString.prefix(6))", name: names[index % names.count], startBar: start, lengthBars: length, colorHex: colors[index % colors.count]))
+        songSections.sort { $0.startBar < $1.startBar }
+        scheduleSave()
+    }
+
+    func deleteSongSection(_ id: String) {
+        songSections.removeAll { $0.id == id }
+        scheduleSave()
+    }
+
+    func updateSongSection(_ id: String, _ patch: (inout SongMark) -> Void) {
+        guard let index = songSections.firstIndex(where: { $0.id == id }) else { return }
+        patch(&songSections[index])
+        songSections[index].lengthBars = max(1, songSections[index].lengthBars)
+        songSections[index].startBar = max(1, songSections[index].startBar)
+        scheduleSave()
+    }
+
     func addTrack(kind: TrackKind, stereo: Bool) {
         remember()
         let id = "trk-\(UUID().uuidString.prefix(6))"
@@ -1933,11 +2678,14 @@ final class CoachStore {
             tracks.append(track)
         }
         selectedTrackId = track.id
+        reindexChannelNumbers()
+        sync.pullFromStore(syncAudio: false)
+        sync.selectedTrackID = track.id
         if vocal {
             arm(track.id)
-            flash(stereo ? "Stereo vocal track added" : "Mono vocal track added")
+            flash(stereo ? "Stereo vocal track added to the arrangement and mixer" : "Mono vocal track added to the arrangement and mixer")
         } else {
-            flash(stereo ? "Stereo instrument track added. Drop a loop on it." : "Mono instrument track added. Drop a loop or MIDI on it.")
+            flash(stereo ? "Stereo instrument track added to the arrangement and mixer" : "Mono instrument track added to the arrangement and mixer")
         }
         pushMix()
         refreshStripMeters()
@@ -1961,12 +2709,158 @@ final class CoachStore {
         flash("Autotune is on \(track.name)")
     }
 
+    /// Mixer quick Autotune — grey off by default; click to arm that vocal strip.
+    func toggleVocalTune(_ id: String) {
+        guard let index = tracks.firstIndex(where: { $0.id == id }) else { return }
+        guard tracks[index].kind == .vocal else { return }
+        remember()
+        tracks[index].tuned.toggle()
+        selectedTrackId = id
+        tuneOn = tracks.contains { $0.tuned && $0.kind == .vocal }
+        scheduleSave()
+        flash(tracks[index].tuned ? "Autotune on \(tracks[index].name)" : "Autotune off \(tracks[index].name)")
+    }
+
+    func setTrackColor(_ id: String, hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted).uppercased()
+        guard cleaned.count == 6 else { return }
+        remember()
+        updateTrack(id) { $0.hex = cleaned }
+        scheduleSave()
+    }
+
+    func addMixerInsert(trackID: String, name: String) {
+        remember()
+        updateTrack(trackID) { track in
+            if track.insertFX.contains(name) == false {
+                track.insertFX.append(name)
+            }
+            if let effect = AutomationEffect(rawValue: name) {
+                track.automationFX = effect
+            }
+        }
+        audio.applyInsertStack(trackID: trackID, names: tracks.first(where: { $0.id == trackID })?.insertFX ?? [name])
+        pushMix()
+        scheduleSave()
+    }
+
+    func removeMixerInsert(trackID: String, name: String) {
+        remember()
+        updateTrack(trackID) { track in
+            track.insertFX.removeAll { $0 == name }
+        }
+        let names = tracks.first(where: { $0.id == trackID })?.insertFX ?? []
+        audio.applyInsertStack(trackID: trackID, names: names)
+        pushMix()
+        scheduleSave()
+    }
+
+    enum EQBand { case high, mid, low }
+
+    func setEQ(_ id: String, band: EQBand, value: Double) {
+        let amount = min(1, max(0, value))
+        updateTrack(id) { track in
+            switch band {
+            case .high: track.eqHigh = amount
+            case .mid: track.eqMid = amount
+            case .low: track.eqLow = amount
+            }
+        }
+    }
+
+    func assignQuickFX(_ id: String, slot: Int, name: String) {
+        guard (0..<3).contains(slot) else { return }
+        updateTrack(id) { track in
+            track.quickFX[slot] = name
+        }
+        let level = tracks.first(where: { $0.id == id })?.quickFXLevel[slot] ?? 0.5
+        applyQuickFX(id, name: name, level: level)
+    }
+
+    func setQuickFXLevel(_ id: String, slot: Int, value: Double) {
+        guard (0..<3).contains(slot) else { return }
+        let amount = min(1, max(0, value))
+        updateTrack(id) { track in
+            track.quickFXLevel[slot] = amount
+        }
+        let name = tracks.first(where: { $0.id == id })?.quickFX[slot] ?? ""
+        applyQuickFX(id, name: name, level: amount)
+    }
+
+    private func applyQuickFX(_ id: String, name: String, level: Double) {
+        guard let effect = AutomationEffect(rawValue: name) else { return }
+        audio.setStripFX(trackID: id, effect: effect, amount: Float(level))
+    }
+
+    private func reindexChannelNumbers() {
+        var number = 1
+        for index in tracks.indices {
+            let id = tracks[index].id
+            if id == "trk-master" || id == "trk-rmpad" || id.hasPrefix("trk-pad-") { continue }
+            tracks[index].num = String(format: "%02d", number)
+            number += 1
+        }
+    }
+
+    func updateSSL(_ id: String, _ patch: (inout SSLChannel) -> Void) {
+        guard let before = tracks.first(where: { $0.id == id })?.ssl else { return }
+        updateTrack(id) { track in
+            patch(&track.ssl)
+            if track.ssl.eqIn {
+                track.eqHigh = track.ssl.hf
+                track.eqMid = (track.ssl.hmf + track.ssl.lmf) / 2
+                track.eqLow = track.ssl.lf
+            } else {
+                track.eqHigh = 0.5
+                track.eqMid = 0.5
+                track.eqLow = 0.5
+            }
+        }
+        guard let ssl = tracks.first(where: { $0.id == id })?.ssl else { return }
+        let filterChanged = before.filterIn != ssl.filterIn || before.hpfHz != ssl.hpfHz || before.lpfHz != ssl.lpfHz
+        if filterChanged {
+            if ssl.filterIn {
+                let amount = Float(min(1, max(0, (ssl.hpfHz - 20) / 330)))
+                let lowpass = Float(min(1, max(0, (22000 - ssl.lpfHz) / 19000)))
+                audio.setStripFX(trackID: id, effect: .filter, amount: amount * 0.4 + lowpass * 0.4)
+            } else {
+                audio.setStripFX(trackID: id, effect: .filter, amount: 0)
+            }
+        }
+        if before.dynIn != ssl.dynIn {
+            audio.setTrackDynamics(trackID: id, names: ssl.dynIn ? ["Dynamics Processor"] : [])
+        }
+    }
+
+    func setMixerNotes(trackID: String, text: String) {
+        updateTrack(trackID) { $0.mixerNotes = text }
+        scheduleSave()
+    }
+
+    func deleteSelectedArrangementTrack() {
+        let id = arrangeSelection.first ?? selectedTrackId
+        guard id != "trk-master" else { return }
+        deleteTrack(id)
+        arrangeSelection.removeAll()
+    }
+
+    /// Prepares Core Audio so the first pad/piano hit is audible on Mac.
+    func warmStudioAudio() {
+        audio.warmUpIfNeeded()
+        audio.keepEngineRunning()
+    }
+
     func deleteTrack(_ id: String) {
         guard id != "trk-master" else {
             flash("The master bus stays on the session")
             return
         }
         remember()
+        if id.hasPrefix("trk-group-"), let group = Int(id.dropFirst("trk-group-".count)) {
+            for index in tracks.indices where tracks[index].groupIndex == group {
+                tracks[index].groupIndex = nil
+            }
+        }
         let ids = Set(tracks.filter { $0.id == id || $0.parentId == id }.map(\.id))
         for track in tracks where ids.contains(track.id) {
             for clip in track.clips {
@@ -1976,13 +2870,252 @@ final class CoachStore {
             }
         }
         tracks.removeAll { ids.contains($0.id) }
+        pruneEmptyGroups()
+        for gone in ids {
+            audio.setStrip(trackID: gone, volume: 0, pan: 0)
+        }
         if ids.contains(selectedTrackId) { selectedTrackId = tracks.first?.id ?? "trk-master" }
         selectedClipId = nil
         selectedNoteId = nil
+        reindexChannelNumbers()
+        sync.pullFromStore(syncAudio: false)
+        sync.selectedTrackID = selectedTrackId
         pushMix()
         refreshStripMeters()
         scheduleSave()
         flash("Track deleted")
+    }
+
+    /// A dropped mp3, wav, or aiff copied into the session before the user picks a track.
+    struct StagedArrangementAudio: Identifiable, Hashable {
+        var id: String
+        var displayName: String
+        var fileName: String
+        var seconds: Double
+        var channels: Int
+    }
+
+    func stageArrangementAudio(_ urls: [URL]) -> [StagedArrangementAudio] {
+        var staged: [StagedArrangementAudio] = []
+        for url in urls {
+            guard let copied = copyArrangementFile(url) else { continue }
+            let opened = try? AVAudioFile(forReading: copied)
+            let channels = Int(opened?.processingFormat.channelCount ?? 2)
+            let seconds = opened == nil ? 8 : max(0.25, AVAudioFile.lengthSeconds(copied))
+            staged.append(StagedArrangementAudio(
+                id: copied.lastPathComponent,
+                displayName: url.deletingPathExtension().lastPathComponent,
+                fileName: copied.lastPathComponent,
+                seconds: seconds,
+                channels: max(1, channels)
+            ))
+        }
+        return staged
+    }
+
+    /// Copies a security-scoped picker or drop URL into the session before the system revokes it.
+    private func copyArrangementFile(_ url: URL) -> URL? {
+        storePlayableAudio(from: url, into: stemsURL, prefix: "stem")
+    }
+
+    /// Copies wav, mp3, or aiff into the project. A PCM caf is preferred; the original file is kept if that fails.
+    private func storePlayableAudio(from url: URL, into folder: URL, prefix: String) -> URL? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let id = UUID().uuidString
+        let caf = folder.appendingPathComponent("\(prefix)-\(id).caf")
+        if audio.transcodeForPlayback(from: url, to: caf) {
+            let size = (try? FileManager.default.attributesOfItem(atPath: caf.path)[.size] as? NSNumber)?.intValue ?? 0
+            if size > 64 { return caf }
+            try? FileManager.default.removeItem(at: caf)
+        }
+        let ext = url.pathExtension.lowercased()
+        let safe = ["wav", "wave", "mp3", "aiff", "aif", "m4a", "caf", "aac", "flac"].contains(ext) ? ext : "wav"
+        let raw = folder.appendingPathComponent("\(prefix)-\(id).\(safe)")
+        if (try? FileManager.default.copyItem(at: url, to: raw)) != nil {
+            return raw
+        }
+        if let data = try? Data(contentsOf: url), data.count > 64, (try? data.write(to: raw, options: .atomic)) != nil {
+            return raw
+        }
+        try? FileManager.default.removeItem(at: raw)
+        return nil
+    }
+
+    /// Puts each chosen file on its own arrangement track so it can play back immediately.
+    func importArrangementFiles(_ urls: [URL]) {
+        let staged = stageArrangementAudio(urls)
+        guard staged.isEmpty == false else {
+            flash("Could not read that audio file. Use wav, mp3, aiff, or m4a.")
+            return
+        }
+        subview = .timeline
+        placeArrangementAudio(staged, onTrack: nil)
+    }
+
+    func discardStagedArrangementAudio(_ files: [StagedArrangementAudio]) {
+        for file in files {
+            try? FileManager.default.removeItem(at: stemsURL.appendingPathComponent(file.fileName))
+        }
+    }
+
+    func offerArrangementAudio(_ urls: [URL]) {
+        let staged = stageArrangementAudio(urls)
+        for url in urls where url.path.hasPrefix(FileManager.default.temporaryDirectory.path) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        guard staged.isEmpty == false else {
+            flash("Could not read that audio file. Use wav, mp3, aiff, or m4a.")
+            return
+        }
+        if pendingArrangementAudio.isEmpty == false {
+            discardStagedArrangementAudio(pendingArrangementAudio)
+        }
+        pendingArrangementAudio = staged
+    }
+
+    func cancelArrangementAudioOffer() {
+        discardStagedArrangementAudio(pendingArrangementAudio)
+        pendingArrangementAudio = []
+    }
+
+    func commitArrangementAudioOffer(on trackID: String?) {
+        let files = pendingArrangementAudio
+        pendingArrangementAudio = []
+        placeArrangementAudio(files, onTrack: trackID)
+    }
+
+    /// `trackID` nil creates one new audio track per file. An id appends the files, in order, on that audio track.
+    func placeArrangementAudio(_ files: [StagedArrangementAudio], onTrack trackID: String?) {
+        guard files.isEmpty == false else { return }
+        if let trackID {
+            guard let index = tracks.firstIndex(where: { $0.id == trackID }),
+                  tracks[index].kind == .vocal,
+                  tracks[index].id != "trk-master",
+                  tracks[index].id != "trk-rmpad" else {
+                discardStagedArrangementAudio(files)
+                flash("Choose an audio track")
+                return
+            }
+            var cursor = tracks[index].clips.map { $0.startBar + $0.lenBars }.max() ?? 1
+            if tracks[index].clips.isEmpty { cursor = 1 }
+            let total = files.reduce(0.0) { $0 + arrangementBars(for: $1.seconds) }
+            let barsBefore = songBars
+            fitSong(through: cursor + total)
+            if songBars == barsBefore { remember() }
+            var placed = 0
+            for file in files {
+                let room = Double(songBars) + 1 - cursor
+                let bars = min(arrangementBars(for: file.seconds), room)
+                guard bars >= 0.25 else {
+                    try? FileManager.default.removeItem(at: stemsURL.appendingPathComponent(file.fileName))
+                    continue
+                }
+                let clipID = "cl-\(UUID().uuidString.prefix(8))"
+                tracks[index].clips.append(DawClip(
+                    id: clipID,
+                    startBar: cursor,
+                    lenBars: bars,
+                    label: file.displayName,
+                    seed: clipID,
+                    fileName: file.fileName
+                ))
+                takes.insert(VocalTake(
+                    id: clipID,
+                    title: file.displayName,
+                    durationSec: max(1, Int(file.seconds.rounded())),
+                    fileName: file.fileName,
+                    pocket: 0, breath: 0, energy: 0, overall: 0,
+                    note: "Dropped onto \(tracks[index].name)."
+                ), at: 0)
+                selectedClipId = clipID
+                cursor += bars
+                placed += 1
+            }
+            selectedTrackId = trackID
+            pushMix()
+            scheduleSave()
+            flash(placed == 1 ? "Added to \(tracks[index].name)" : "Added \(placed) files to \(tracks[index].name)")
+            return
+        }
+        let longest = files.map { arrangementBars(for: $0.seconds) }.max() ?? 1
+        let barsBefore = songBars
+        fitSong(through: 1 + longest)
+        if songBars == barsBefore { remember() }
+        let colors = ["38BDF8", "FF375F", "F59E0B", "A855F7", "10B981", "F472B6"]
+        var added = 0
+        var lastID = ""
+        for file in files {
+            let bars = min(arrangementBars(for: file.seconds), Double(songBars))
+            guard bars >= 0.25 else {
+                try? FileManager.default.removeItem(at: stemsURL.appendingPathComponent(file.fileName))
+                continue
+            }
+            let id = "trk-\(UUID().uuidString.prefix(6))"
+            let clipID = "cl-\(id)"
+            let clip = DawClip(
+                id: clipID,
+                startBar: 1,
+                lenBars: bars,
+                label: file.displayName,
+                seed: String(id),
+                fileName: file.fileName
+            )
+            let name = String(file.displayName.uppercased().prefix(22))
+            let track = DawTrack(
+                id: String(id),
+                num: String(format: "CH %02d", tracks.count),
+                name: name.isEmpty ? "AUDIO" : name,
+                hex: colors[(tracks.count + added) % colors.count],
+                faderDb: -3,
+                pan: 0,
+                mute: false,
+                solo: false,
+                arm: false,
+                tuned: false,
+                kind: .vocal,
+                stereo: file.channels > 1,
+                clips: [clip]
+            )
+            if let master = tracks.firstIndex(where: { $0.id == "trk-master" }) {
+                tracks.insert(track, at: master)
+            } else {
+                tracks.append(track)
+            }
+            takes.insert(VocalTake(
+                id: String(id),
+                title: track.name,
+                durationSec: max(1, Int(file.seconds.rounded())),
+                fileName: file.fileName,
+                pocket: 0, breath: 0, energy: 0, overall: 0,
+                note: "Dropped onto a new audio track."
+            ), at: 0)
+            lastID = track.id
+            selectedClipId = clipID
+            added += 1
+        }
+        guard added > 0 else {
+            flash("Could not add that file")
+            return
+        }
+        selectedTrackId = lastID
+        reindexChannelNumbers()
+        sync.pullFromStore(syncAudio: false)
+        sync.selectedTrackID = lastID
+        pushMix()
+        refreshStripMeters()
+        scheduleSave()
+        flash(added == 1 ? "New audio track added" : "\(added) audio tracks added")
+    }
+
+    private func arrangementBars(for seconds: Double) -> Double {
+        let raw = seconds * Double(max(bpm, 1)) / 240
+        return max(0.25, (raw * 10).rounded() / 10)
+    }
+
+    private func fitSong(through endBar: Double) {
+        let needed = Int(ceil(endBar - 1))
+        if needed > songBars { setSongBars(needed) }
     }
 
     func importStems(_ urls: [URL]) {
@@ -2101,24 +3234,42 @@ final class CoachStore {
             runFourBarCount()
             return
         }
-        guard let track = recordTarget(), track.kind == .vocal || track.kind == .instrument else {
-            flash("Arm a vocal track with earphones or an interface")
+        refreshCaptureInputs()
+        guard let track = externalRecordTrack() else {
+            flash("Select a vocal track, or an instrument track with an interface")
             return
         }
-        if track.kind != .vocal {
-            flash("Pad recording happens on the RMPAD page")
-            return
+        if track.kind == .instrument {
+            guard captureKind == "Interface" else {
+                flash("Plug in an interface to record piano, guitar, or another instrument")
+                return
+            }
+            recordMode = "instrument"
+        } else {
+            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
+                flash("No microphone is available")
+                return
+            }
+            recordMode = "vocal"
         }
+        for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
+        selectedTrackId = track.id
         recordTrackId = track.id
-        recordMode = "vocal"
+        if selectedCaptureID.isEmpty == false {
+            audio.preferCapture(selectedCaptureID)
+        }
         requestMic { [weak self] ok in
             guard let self else { return }
             guard ok else {
                 self.flash("Mic access is off")
                 return
             }
-            guard self.vocalInputConnected() else {
-                self.flash("Plug in earphones or an interface with a mic")
+            self.refreshCaptureInputs()
+            guard self.inputAccepted(for: self.recordMode) else {
+                let needsInterface = self.recordMode == "instrument"
+                self.flash(needsInterface
+                    ? "Plug in an interface to record piano, guitar, or another instrument"
+                    : "The computer microphone is not available")
                 return
             }
             self.runFourBarCount()
@@ -2282,8 +3433,8 @@ final class CoachStore {
             xp: 75,
             tab: .studio
         )
-        open(.coach)
-        flash("Adaptive mission is on the coach desk · +75 XP ready")
+        open(.studio)
+        flash("Adaptive mission is on the studio desk · +75 XP ready")
         scheduleSave()
     }
 
@@ -2339,17 +3490,40 @@ final class CoachStore {
         }
         songTitle = name
         savePrompt = false
-        saveNow()
+        capture()
+        writeDisk()
+        flash("Saved \(name) in Projects")
     }
 
     func saveNow() {
-        diskStatus = "SAVING..."
         let title = songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty == false { songTitle = title }
-        capture()
-        writeDisk()
-        diskStatus = "DISK SYNCED"
-        flash("Saved \(songTitle)")
+        saveDraft = title.isEmpty ? "Untitled" : title
+        showSaveExporter = false
+        showProjects = true
+        savePrompt = true
+    }
+
+    func finishExternalSave(_ url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        rememberExternalSave(url, version: 1)
+        saveProgress = 1
+        diskStatus = "SAVED"
+        flash("Saved \(url.deletingPathExtension().lastPathComponent)")
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if saveProgress >= 1 {
+                saveProgress = 0
+                if diskStatus == "SAVED" { diskStatus = "DISK SYNCED" }
+            }
+        }
+    }
+
+    func cancelExternalSave() {
+        showSaveExporter = false
+        saveProgress = 0
+        diskStatus = "SAVE CANCELED"
+        flash("Save canceled")
     }
 
     func newProject() {
@@ -2365,10 +3539,10 @@ final class CoachStore {
     func blankProject() {
         stopTransport(rewind: true)
         capture()
-        var bundle = makeBundle(id: "proj_\(UUID().uuidString)", title: "Untitled")
-        bundle.bpm = 120
-        bundle.key = "C"
-        bundle.scale = "Minor"
+        var bundle = makeBundle(id: "proj_\(UUID().uuidString)", title: pendingSessionTitle?.isEmpty == false ? pendingSessionTitle! : "Untitled")
+        bundle.bpm = pendingSessionBPM ?? 120
+        bundle.key = pendingSessionKey ?? "C"
+        bundle.scale = pendingSessionScale ?? "Minor"
         bundle.tracks = CoachCatalog.blankTracks()
         bundle.lyrics = Lyrics(hook: "", verse1: "", bridge: "")
         bundle.contributors = []
@@ -2384,6 +3558,10 @@ final class CoachStore {
         tab = .studio
         onboarded = true
         sessionOpen = true
+        pendingSessionTitle = nil
+        pendingSessionBPM = nil
+        pendingSessionKey = nil
+        pendingSessionScale = nil
         flash("Blank session is ready")
         scheduleSave()
     }
@@ -2403,6 +3581,9 @@ final class CoachStore {
         capture()
         stopTransport(rewind: true)
         apply(project)
+        if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            projects[index].updatedAt = Date()
+        }
         showProjects = false
         padSession = false
         padFull = false
@@ -2480,6 +3661,39 @@ final class CoachStore {
         exportText(name: "\(songTitle).rmproj.txt", body: body)
     }
 
+    func loadSessionTemplates() {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let data = try? Data(contentsOf: templatesURL),
+              let items = try? decoder.decode([ProjectBundle].self, from: data) else { return }
+        sessionTemplates = items
+    }
+
+    func saveCurrentAsTemplate() {
+        capture()
+        guard var current = projects.first(where: { $0.id == currentProjectId }) else { return }
+        current.id = "tmpl_\(UUID().uuidString)"
+        current.updatedAt = Date()
+        sessionTemplates.insert(current, at: 0)
+        writeSessionTemplates()
+        flash("Saved template \(current.title)")
+    }
+
+    func startFromTemplate(_ template: ProjectBundle) {
+        var bundle = template
+        bundle.id = "proj_\(UUID().uuidString)"
+        bundle.updatedAt = Date()
+        projects.insert(bundle, at: 0)
+        loadProject(bundle)
+    }
+
+    private func writeSessionTemplates() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        guard let data = try? encoder.encode(sessionTemplates) else { return }
+        try? data.write(to: templatesURL, options: .atomic)
+    }
+
     func sanitizeProjects() {
         var seen = Set<String>()
         for index in projects.indices {
@@ -2555,46 +3769,149 @@ final class CoachStore {
     }
 
     private func beginRecording() {
-        guard let track = recordTarget(), track.kind == .vocal else {
+        let mode = recordMode == "instrument" ? "instrument" : "vocal"
+        guard let track = tracks.first(where: { $0.id == recordTrackId }) ?? externalRecordTrack() else {
+            flash(mode == "instrument" ? "Arm an instrument track" : "Arm a vocal track")
+            return
+        }
+        if mode == "instrument", isExternalInstrument(track) == false {
+            flash("Arm an instrument track")
+            return
+        }
+        if mode == "vocal", track.kind != .vocal {
             flash("Arm a vocal track with earphones or an interface")
             return
         }
         recordTrackId = track.id
-        recordMode = "vocal"
+        recordMode = mode
         playhead = 1
         recordOriginBar = 1
         recordStartedAt = Date()
         padHits.removeAll()
         let id = "take-\(Int(Date().timeIntervalSince1970 * 1000))"
         let url = stemsURL.appendingPathComponent("\(id).caf")
+        if selectedCaptureID.isEmpty == false {
+            audio.preferCapture(selectedCaptureID)
+        }
         requestMic { [weak self] ok in
             guard let self else { return }
             guard ok else {
                 self.flash("Mic access is off")
                 return
             }
-            guard self.vocalInputConnected() else {
-                self.flash("Plug in earphones or an interface with a mic")
+            guard self.inputAccepted(for: mode) else {
+                self.flash(mode == "instrument"
+                    ? "Plug in an interface to record the instrument"
+                    : "The computer microphone is not available")
                 return
             }
             do {
-                try self.audio.startWriter(url: url, tuned: self.tuneOn && self.tuneTargetArmed)
+                try self.audio.startWriter(url: url, tuned: mode == "vocal" && self.tuneOn && self.tuneTargetArmed)
                 self.isRecording = true
                 self.monitorOn = true
                 self.refreshClock()
-                self.flash("Recording vocals. Hit record again to stop.")
+                self.flash(mode == "vocal"
+                    ? "Recording vocals onto \(track.name). Hit record again to stop."
+                    : "Recording the instrument onto \(track.name). Hit record again to stop.")
             } catch {
-                self.flash("The mic didn't open")
+                self.flash("The input didn't open. Check the earphones or interface.")
             }
         }
     }
 
-    private func vocalInputConnected() -> Bool {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-        try? session.setActive(true)
-        let wired: Set<AVAudioSession.Port> = [.headsetMic, .bluetoothHFP, .usbAudio, .lineIn]
-        return session.currentRoute.inputs.contains { wired.contains($0.portType) }
+    func refreshCaptureInputs() {
+        let inputs = audio.captureInputs()
+        captureInputs = inputs
+        let earphones = inputs.first { $0.kind == "Earphones" }
+        let computer = inputs.first { $0.kind == "Computer" }
+        let interface = inputs.first { $0.kind == "Interface" }
+        if let earphones, earphones.id != seenEarphoneID {
+            seenEarphoneID = earphones.id
+            captureUserID = nil
+        }
+        if earphones == nil { seenEarphoneID = "" }
+        let manual = captureUserID.flatMap { id in inputs.first { $0.id == id } }
+        let chosen = manual ?? earphones ?? computer ?? interface
+        if let chosen {
+            if selectedCaptureID != chosen.id {
+                selectedCaptureID = chosen.id
+                audio.preferCapture(chosen.id)
+            }
+            captureKind = chosen.kind
+            captureName = chosen.name
+        } else {
+            selectedCaptureID = ""
+            captureKind = "None"
+            captureName = "No microphone"
+        }
+    }
+
+    func useCaptureInput(_ id: String) {
+        captureUserID = id
+        selectedCaptureID = id
+        audio.preferCapture(id)
+        if let input = audio.captureInputs().first(where: { $0.id == id }) {
+            captureKind = input.kind
+            captureName = input.name
+        }
+        refreshCaptureInputs()
+    }
+
+    /// Interface can feed a vocal or an instrument track. Earphones lay temporary vocals.
+    func chooseExternalLane(_ lane: String) {
+        refreshCaptureInputs()
+        if lane == "instrument" {
+            guard let interface = captureInputs.first(where: { $0.kind == "Interface" }) else {
+                flash("Plug in an interface to record an external instrument")
+                externalRecordLane = "vocal"
+                return
+            }
+            externalRecordLane = "instrument"
+            useCaptureInput(interface.id)
+            if let track = externalInstrumentTrack() {
+                selectedTrackId = track.id
+                for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
+                flash("Interface \(interface.name) records onto \(track.name)")
+            }
+            return
+        }
+        externalRecordLane = "vocal"
+        if let track = tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" }) {
+            selectedTrackId = track.id
+            for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
+            let source = captureKind == "None" ? "No microphone" : "\(captureKind) · \(captureName)"
+            flash("\(source) records vocals onto \(track.name)")
+        }
+    }
+
+    private func inputAccepted(for mode: String) -> Bool {
+        if mode == "instrument" { return captureKind == "Interface" }
+        return captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer"
+    }
+
+    private func isExternalInstrument(_ track: DawTrack) -> Bool {
+        track.kind == .instrument
+            && track.id != "trk-piano"
+            && track.id != "trk-rmpad"
+            && track.id.hasPrefix("trk-pad-") == false
+            && track.id.hasPrefix("trk-group-") == false
+    }
+
+    private func externalInstrumentTrack() -> DawTrack? {
+        if let selected = recordTarget(), isExternalInstrument(selected) { return selected }
+        if let other = tracks.first(where: { isExternalInstrument($0) && $0.id != "trk-beat" }) { return other }
+        return tracks.first(where: isExternalInstrument)
+    }
+
+    /// Selected vocal stays a vocal. An armed instrument, or the interface instrument choice, records the instrument.
+    private func externalRecordTrack() -> DawTrack? {
+        let selected = recordTarget()
+        if let selected, isExternalInstrument(selected) { return selected }
+        if externalRecordLane == "instrument", captureKind == "Interface", let instrument = externalInstrumentTrack() {
+            return instrument
+        }
+        if let selected, selected.kind == .vocal { return selected }
+        return tracks.first { $0.kind == .vocal && $0.id != "trk-master" }
     }
 
     private func stopRecording() {
@@ -2911,7 +4228,6 @@ final class CoachStore {
 
     private func pushMix() {
         let master = tracks.first { $0.id == "trk-master" }
-        let soloed = tracks.contains { $0.solo && $0.id != "trk-master" }
         audio.setMix(
             beatDb: -60,
             beatPan: 0,
@@ -2919,11 +4235,7 @@ final class CoachStore {
             masterDb: master?.faderDb ?? 0,
             masterMute: master?.mute == true
         )
-        for track in tracks where track.id != "trk-master" {
-            let audible = track.mute == false && (soloed == false || track.solo)
-            let volume = audible ? Float(min(1.4, CoachFormat.linear(db: track.faderDb))) : 0
-            audio.setStrip(trackID: track.id, volume: volume, pan: Float(max(-1, min(1, track.pan / 64))))
-        }
+        applyLiveAutomation()
     }
 
     private func stripVoices() -> [StudioAudio.StripVoice] {
@@ -2975,7 +4287,9 @@ final class CoachStore {
         let live = playingBeatId != nil || isRecording || monitorOn || countIn > 0
         if live, uiTimer == nil {
             let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-                self?.tickUI()
+                MainActor.assumeIsolated {
+                    self?.tickUI()
+                }
             }
             RunLoop.main.add(timer, forMode: .common)
             uiTimer = timer
@@ -2991,12 +4305,15 @@ final class CoachStore {
             let next = playhead + barsPerSecond / 30
             let end = Double(max(1, songBars)) + 1
             if loopOn, next >= loopEnd {
-                let span = max(4, loopEnd - loopStart)
-                var wrapped = loopStart + (next - loopEnd).truncatingRemainder(dividingBy: span)
-                if wrapped >= loopEnd { wrapped = loopStart }
+                let span = max(0.25, loopEnd - loopStart)
+                var wrapped = next
+                while wrapped >= loopEnd { wrapped -= span }
+                if wrapped < loopStart { wrapped = loopStart }
                 playhead = wrapped
+                noteScanHead = wrapped
+                lastSeqStep = -1
                 if playingBeatId == "arrangement" {
-                    resumeArrangement()
+                    retargetArrangementLoop()
                 }
             } else if next >= end {
                 if isRecording, (recordMode == "pads" || recordMode == "piano"), songBars < 128, loopOn == false {
@@ -3015,6 +4332,7 @@ final class CoachStore {
             if playingBeatId != nil || isRecording {
                 fireSequenceStep()
                 soundTimelinePiano()
+                applyLiveAutomation()
             }
         } else {
             lastSeqStep = -1
@@ -3077,17 +4395,8 @@ final class CoachStore {
                 reading = bus
             } else if let live = strips[track.id], live.playing, track.mute == false {
                 reading = live
-            } else if track.mute {
-                reading = (-60, -60, -60, false)
             } else {
-                let db = min(0, track.faderDb)
-                let norm = track.pan / 64
-                reading = (
-                    min(0, db - (norm > 0 ? norm * 6 : 0)),
-                    min(0, db - (norm < 0 ? abs(norm) * 6 : 0)),
-                    min(0, db - 3),
-                    false
-                )
+                reading = (-60, -60, -60, false)
             }
             next[track.id] = heldMeter(track.id, left: reading.left, right: reading.right, rms: reading.rms, now: now)
         }
@@ -3140,8 +4449,8 @@ final class CoachStore {
     }
 
     private func paintMeter(left rawLeft: Double, right rawRight: Double, rms: Double, hz: Double, now: TimeInterval) {
-        var left = min(0, max(-60, rawLeft))
-        var right = min(0, max(-60, rawRight))
+        let left = min(0, max(-60, rawLeft))
+        let right = min(0, max(-60, rawRight))
         var holdL = meter.holdL
         var holdR = meter.holdR
         if left >= holdL || now - holdStampL > 1.5 {
@@ -3197,7 +4506,8 @@ final class CoachStore {
             contributors: CoachCatalog.seedWriters(),
             takes: [],
             updatedAt: Date(),
-            songBars: songBars
+            songBars: songBars,
+            songSections: songSections
         )
     }
 
@@ -3212,6 +4522,7 @@ final class CoachStore {
             selectedTrackId = tracks.first { $0.id != "trk-master" }?.id ?? tracks.first?.id ?? "trk-lead"
         }
         songBars = min(128, max(4, project.songBars))
+        songSections = project.songSections
         lyrics = project.lyrics
         contributors = project.contributors
         takes = project.takes
@@ -3232,7 +4543,8 @@ final class CoachStore {
             contributors: contributors,
             takes: takes,
             updatedAt: Date(),
-            songBars: songBars
+            songBars: songBars,
+            songSections: songSections
         )
         if let index = projects.firstIndex(where: { $0.id == currentProjectId }) {
             projects[index] = bundle
@@ -3316,6 +4628,93 @@ final class CoachStore {
             apply(current)
         }
         return true
+    }
+
+    private struct ExternalSaveRecord: Codable {
+        var bookmark: Data
+        var version: Int
+    }
+
+    @ObservationIgnored private var externalSaves: [String: ExternalSaveRecord] = [:]
+
+    private var externalSaveFile: URL { root.appendingPathComponent("external-saves.json") }
+
+    private func loadExternalSaves() {
+        guard let data = try? Data(contentsOf: externalSaveFile),
+              let saved = try? JSONDecoder().decode([String: ExternalSaveRecord].self, from: data) else { return }
+        externalSaves = saved
+    }
+
+    private func storeExternalSaves() {
+        guard let data = try? JSONEncoder().encode(externalSaves) else { return }
+        try? data.write(to: externalSaveFile, options: .atomic)
+    }
+
+    private func exportFileStem() -> String {
+        let raw = songTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = raw.isEmpty ? "Untitled" : raw
+        let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        return cleaned.components(separatedBy: bad).joined(separator: " ")
+    }
+
+    private func currentProjectData() -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let bundle = projects.first { $0.id == currentProjectId }
+        return (try? encoder.encode(bundle)) ?? Data()
+    }
+
+    private func bookmarkOptions() -> URL.BookmarkCreationOptions {
+        #if os(macOS)
+        return .withSecurityScope
+        #else
+        return []
+        #endif
+    }
+
+    private func bookmarkResolveOptions() -> URL.BookmarkResolutionOptions {
+        #if os(macOS)
+        return .withSecurityScope
+        #else
+        return []
+        #endif
+    }
+
+    private func rememberExternalSave(_ url: URL, version: Int) {
+        guard let bookmark = try? url.bookmarkData(options: bookmarkOptions(), includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
+        externalSaves[currentProjectId] = ExternalSaveRecord(bookmark: bookmark, version: version)
+        storeExternalSaves()
+    }
+
+    private func resolveExternalSave() -> URL? {
+        guard let record = externalSaves[currentProjectId] else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: record.bookmark, options: bookmarkResolveOptions(), relativeTo: nil, bookmarkDataIsStale: &stale) else {
+            return nil
+        }
+        if stale { rememberExternalSave(url, version: record.version) }
+        return url
+    }
+
+    /// Overwrites the chosen file, then writes the next numbered copy beside it.
+    private func writeExternalProject(to url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let data = currentProjectData()
+        guard data.isEmpty == false else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            let version = (externalSaves[currentProjectId]?.version ?? 1) + 1
+            let folder = url.deletingLastPathComponent()
+            let stem = url.deletingPathExtension().lastPathComponent
+            let copy = folder.appendingPathComponent("\(stem) v\(version).json")
+            try data.write(to: copy, options: .atomic)
+            rememberExternalSave(url, version: version)
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func writeDisk() {

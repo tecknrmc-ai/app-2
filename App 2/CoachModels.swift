@@ -2,27 +2,29 @@ import Foundation
 import SwiftUI
 
 enum CoachTab: String, CaseIterable, Identifiable, Codable {
-    case coach, studio, brands, season, release, gear
+    case studio, brands
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .coach: "Coach"
         case .studio: "Studio"
-        case .season: "90-Day"
         case .brands: "RMPAD"
-        case .release: "Sync"
-        case .gear: "Gear"
         }
     }
     var symbol: String {
         switch self {
-        case .coach: "gauge.with.dots.needle.67percent"
         case .studio: "mic.fill"
         case .brands: "square.grid.2x2.fill"
-        case .season: "calendar"
-        case .release: "checkmark.shield.fill"
-        case .gear: "slider.horizontal.3"
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = CoachTab(rawValue: raw) ?? .studio
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 
@@ -58,6 +60,30 @@ struct UserPadSound: Identifiable, Codable, Equatable {
     var id: String { fileName }
     var name: String
     var fileName: String
+    /// `pad` shows on the RMPad sound page. `loop` is a sound-bank loop for the arrangement.
+    var kind: String
+
+    init(name: String, fileName: String, kind: String = "pad") {
+        self.name = name
+        self.fileName = fileName
+        self.kind = kind
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, fileName, kind }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        fileName = try container.decode(String.self, forKey: .fileName)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "pad"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        try container.encode(fileName, forKey: .fileName)
+        try container.encode(kind, forKey: .kind)
+    }
 }
 
 struct PadSample: Identifiable, Hashable {
@@ -313,6 +339,148 @@ enum TrackKind: String, Codable, Hashable {
     case bus
 }
 
+enum AutomationKind: String, Codable, CaseIterable, Identifiable, Hashable {
+    case volume = "Volume"
+    case speed = "Speed"
+    case effect = "FX"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .volume: return "speaker.wave.2"
+        case .speed: return "gauge.with.dots.needle.67percent"
+        case .effect: return "slider.horizontal.2.square"
+        }
+    }
+}
+
+enum AutomationEffect: String, Codable, CaseIterable, Identifiable, Hashable {
+    case filter = "Filter"
+    case reverb = "Reverb"
+    case echo = "Echo"
+    case compressor = "Compressor"
+    case eq = "EQ"
+    case distortion = "Distortion"
+    case chorus = "Chorus"
+    case delay = "Delay"
+
+    var id: String { rawValue }
+}
+
+struct TrackAutomationPoint: Identifiable, Codable, Hashable {
+    var id: String
+    /// Playhead bar position. Bar 1 is the left edge of the arrangement.
+    var bar: Double
+    /// 0...1 control amount. Volume multiplies the fader. Speed 0.5 is 1x. FX is wet amount.
+    var value: Double
+
+    init(id: String = "ap-\(UUID().uuidString)", bar: Double, value: Double) {
+        self.id = id
+        self.bar = bar
+        self.value = min(1, max(0, value))
+    }
+}
+
+struct SSLChannel: Codable, Hashable {
+    var hpfHz: Double = 80
+    var lpfHz: Double = 16000
+    var filterIn: Bool = false
+    var filtToDyn: Bool = false
+    var dynPreEQ: Bool = true
+    var eqPostIns: Bool = true
+    var ratio: Double = 0.25
+    var threshold: Double = 0.45
+    var release: Double = 0.35
+    var range: Double = 0.3
+    var fastAttack: Bool = false
+    var dynIn: Bool = true
+    var hf: Double = 0.5
+    var hmf: Double = 0.5
+    var q: Double = 0.45
+    var lmf: Double = 0.5
+    var lf: Double = 0.5
+    var eqIn: Bool = true
+    var eqCurve: Bool = false
+    var hfShelf: Bool = true
+    var lfShelf: Bool = true
+    var bus3DB: Double = -18
+    var bus4DB: Double = -18
+    var busPre: [Bool] = [false, false, false, false]
+    var insertPost: Bool = true
+    /// When off, the insert matrix stays out of the signal path.
+    var insertIn: Bool = true
+
+    enum CodingKeys: String, CodingKey {
+        case hpfHz, lpfHz, filterIn, filtToDyn, dynPreEQ, eqPostIns
+        case ratio, threshold, release, range, fastAttack, dynIn
+        case hf, hmf, q, lmf, lf, eqIn, eqCurve, hfShelf, lfShelf
+        case bus3DB, bus4DB, busPre, insertPost, insertIn
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hpfHz = try c.decodeIfPresent(Double.self, forKey: .hpfHz) ?? 80
+        lpfHz = try c.decodeIfPresent(Double.self, forKey: .lpfHz) ?? 16000
+        filterIn = try c.decodeIfPresent(Bool.self, forKey: .filterIn) ?? false
+        filtToDyn = try c.decodeIfPresent(Bool.self, forKey: .filtToDyn) ?? false
+        dynPreEQ = try c.decodeIfPresent(Bool.self, forKey: .dynPreEQ) ?? true
+        eqPostIns = try c.decodeIfPresent(Bool.self, forKey: .eqPostIns) ?? true
+        ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? 0.25
+        threshold = try c.decodeIfPresent(Double.self, forKey: .threshold) ?? 0.45
+        release = try c.decodeIfPresent(Double.self, forKey: .release) ?? 0.35
+        range = try c.decodeIfPresent(Double.self, forKey: .range) ?? 0.3
+        fastAttack = try c.decodeIfPresent(Bool.self, forKey: .fastAttack) ?? false
+        dynIn = try c.decodeIfPresent(Bool.self, forKey: .dynIn) ?? true
+        hf = try c.decodeIfPresent(Double.self, forKey: .hf) ?? 0.5
+        hmf = try c.decodeIfPresent(Double.self, forKey: .hmf) ?? 0.5
+        q = try c.decodeIfPresent(Double.self, forKey: .q) ?? 0.45
+        lmf = try c.decodeIfPresent(Double.self, forKey: .lmf) ?? 0.5
+        lf = try c.decodeIfPresent(Double.self, forKey: .lf) ?? 0.5
+        eqIn = try c.decodeIfPresent(Bool.self, forKey: .eqIn) ?? true
+        eqCurve = try c.decodeIfPresent(Bool.self, forKey: .eqCurve) ?? false
+        hfShelf = try c.decodeIfPresent(Bool.self, forKey: .hfShelf) ?? true
+        lfShelf = try c.decodeIfPresent(Bool.self, forKey: .lfShelf) ?? true
+        bus3DB = try c.decodeIfPresent(Double.self, forKey: .bus3DB) ?? -18
+        bus4DB = try c.decodeIfPresent(Double.self, forKey: .bus4DB) ?? -18
+        busPre = try c.decodeIfPresent([Bool].self, forKey: .busPre) ?? [false, false, false, false]
+        insertPost = try c.decodeIfPresent(Bool.self, forKey: .insertPost) ?? true
+        insertIn = try c.decodeIfPresent(Bool.self, forKey: .insertIn) ?? true
+    }
+
+    init() {}
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(hpfHz, forKey: .hpfHz)
+        try c.encode(lpfHz, forKey: .lpfHz)
+        try c.encode(filterIn, forKey: .filterIn)
+        try c.encode(filtToDyn, forKey: .filtToDyn)
+        try c.encode(dynPreEQ, forKey: .dynPreEQ)
+        try c.encode(eqPostIns, forKey: .eqPostIns)
+        try c.encode(ratio, forKey: .ratio)
+        try c.encode(threshold, forKey: .threshold)
+        try c.encode(release, forKey: .release)
+        try c.encode(range, forKey: .range)
+        try c.encode(fastAttack, forKey: .fastAttack)
+        try c.encode(dynIn, forKey: .dynIn)
+        try c.encode(hf, forKey: .hf)
+        try c.encode(hmf, forKey: .hmf)
+        try c.encode(q, forKey: .q)
+        try c.encode(lmf, forKey: .lmf)
+        try c.encode(lf, forKey: .lf)
+        try c.encode(eqIn, forKey: .eqIn)
+        try c.encode(eqCurve, forKey: .eqCurve)
+        try c.encode(hfShelf, forKey: .hfShelf)
+        try c.encode(lfShelf, forKey: .lfShelf)
+        try c.encode(bus3DB, forKey: .bus3DB)
+        try c.encode(bus4DB, forKey: .bus4DB)
+        try c.encode(busPre, forKey: .busPre)
+        try c.encode(insertPost, forKey: .insertPost)
+        try c.encode(insertIn, forKey: .insertIn)
+    }
+}
+
 struct DawTrack: Identifiable, Codable, Hashable {
     var id: String
     var num: String
@@ -328,10 +496,59 @@ struct DawTrack: Identifiable, Codable, Hashable {
     var stereo: Bool
     var clips: [DawClip]
     var parentId: String?
+    /// SSL-style group 1–10. Nil means the strip is not in a group.
+    var groupIndex: Int?
+    var volumeAutomation: [TrackAutomationPoint]
+    var speedAutomation: [TrackAutomationPoint]
+    var effectAutomation: [TrackAutomationPoint]
+    var automationFX: AutomationEffect
+    /// Opens the editable automation lane under the track clips.
+    var showAutomation: Bool
+    /// Insert FX names shown in the mixer strip slots (Logic/Pro Tools style).
+    var insertFX: [String]
+    /// Freeform notes pinned to the bottom of a mixer strip.
+    var mixerNotes: String
+    /// SSL-style tone. 0.5 is flat.
+    var eqHigh: Double
+    var eqMid: Double
+    var eqLow: Double
+    /// Three quick-FX slots. Empty string means the knob is unassigned.
+    var quickFX: [String]
+    var quickFXLevel: [Double]
+    var ssl: SSLChannel
     var color: Color { Color(hex: hex) }
     var takesMic: Bool { kind == .vocal }
 
-    init(id: String, num: String, name: String, hex: String, faderDb: Double, pan: Double, mute: Bool, solo: Bool, arm: Bool, tuned: Bool = false, kind: TrackKind = .vocal, stereo: Bool = false, clips: [DawClip], parentId: String? = nil) {
+    init(
+        id: String,
+        num: String,
+        name: String,
+        hex: String,
+        faderDb: Double,
+        pan: Double,
+        mute: Bool,
+        solo: Bool,
+        arm: Bool,
+        tuned: Bool = false,
+        kind: TrackKind = .vocal,
+        stereo: Bool = false,
+        clips: [DawClip],
+        parentId: String? = nil,
+        groupIndex: Int? = nil,
+        volumeAutomation: [TrackAutomationPoint] = [],
+        speedAutomation: [TrackAutomationPoint] = [],
+        effectAutomation: [TrackAutomationPoint] = [],
+        automationFX: AutomationEffect = .filter,
+        showAutomation: Bool = false,
+        insertFX: [String] = [],
+        mixerNotes: String = "",
+        eqHigh: Double = 0.5,
+        eqMid: Double = 0.5,
+        eqLow: Double = 0.5,
+        quickFX: [String] = ["", "", ""],
+        quickFXLevel: [Double] = [0.5, 0.5, 0.5],
+        ssl: SSLChannel = SSLChannel()
+    ) {
         self.id = id
         self.num = num
         self.name = name
@@ -346,10 +563,33 @@ struct DawTrack: Identifiable, Codable, Hashable {
         self.stereo = stereo
         self.clips = clips
         self.parentId = parentId
+        self.groupIndex = groupIndex
+        self.volumeAutomation = volumeAutomation
+        self.speedAutomation = speedAutomation
+        self.effectAutomation = effectAutomation
+        self.automationFX = automationFX
+        self.showAutomation = showAutomation
+        self.insertFX = insertFX
+        self.mixerNotes = mixerNotes
+        self.eqHigh = eqHigh
+        self.eqMid = eqMid
+        self.eqLow = eqLow
+        self.quickFX = Self.three(quickFX, fill: "")
+        self.quickFXLevel = Self.three(quickFXLevel, fill: 0.5)
+        self.ssl = ssl
+    }
+
+    private static func three<T>(_ values: [T], fill: T) -> [T] {
+        var next = Array(values.prefix(3))
+        while next.count < 3 { next.append(fill) }
+        return next
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, num, name, hex, faderDb, pan, mute, solo, arm, tuned, kind, stereo, clips, parentId
+        case id, num, name, hex, faderDb, pan, mute, solo, arm, tuned, kind, stereo, clips, parentId, groupIndex
+        case volumeAutomation, speedAutomation, effectAutomation, automationFX, showAutomation
+        case insertFX, mixerNotes
+        case eqHigh, eqMid, eqLow, quickFX, quickFXLevel, ssl
     }
 
     init(from decoder: Decoder) throws {
@@ -376,6 +616,20 @@ struct DawTrack: Identifiable, Codable, Hashable {
         stereo = try container.decodeIfPresent(Bool.self, forKey: .stereo) ?? false
         clips = try container.decode([DawClip].self, forKey: .clips)
         parentId = try container.decodeIfPresent(String.self, forKey: .parentId)
+        groupIndex = try container.decodeIfPresent(Int.self, forKey: .groupIndex)
+        volumeAutomation = try container.decodeIfPresent([TrackAutomationPoint].self, forKey: .volumeAutomation) ?? []
+        speedAutomation = try container.decodeIfPresent([TrackAutomationPoint].self, forKey: .speedAutomation) ?? []
+        effectAutomation = try container.decodeIfPresent([TrackAutomationPoint].self, forKey: .effectAutomation) ?? []
+        automationFX = try container.decodeIfPresent(AutomationEffect.self, forKey: .automationFX) ?? .filter
+        showAutomation = try container.decodeIfPresent(Bool.self, forKey: .showAutomation) ?? false
+        insertFX = try container.decodeIfPresent([String].self, forKey: .insertFX) ?? []
+        mixerNotes = try container.decodeIfPresent(String.self, forKey: .mixerNotes) ?? ""
+        eqHigh = try container.decodeIfPresent(Double.self, forKey: .eqHigh) ?? 0.5
+        eqMid = try container.decodeIfPresent(Double.self, forKey: .eqMid) ?? 0.5
+        eqLow = try container.decodeIfPresent(Double.self, forKey: .eqLow) ?? 0.5
+        quickFX = Self.three(try container.decodeIfPresent([String].self, forKey: .quickFX) ?? [], fill: "")
+        quickFXLevel = Self.three(try container.decodeIfPresent([Double].self, forKey: .quickFXLevel) ?? [], fill: 0.5)
+        ssl = try container.decodeIfPresent(SSLChannel.self, forKey: .ssl) ?? SSLChannel()
     }
 
     func encode(to encoder: Encoder) throws {
@@ -394,6 +648,37 @@ struct DawTrack: Identifiable, Codable, Hashable {
         try container.encode(stereo, forKey: .stereo)
         try container.encode(clips, forKey: .clips)
         try container.encodeIfPresent(parentId, forKey: .parentId)
+        try container.encodeIfPresent(groupIndex, forKey: .groupIndex)
+        try container.encode(volumeAutomation, forKey: .volumeAutomation)
+        try container.encode(speedAutomation, forKey: .speedAutomation)
+        try container.encode(effectAutomation, forKey: .effectAutomation)
+        try container.encode(automationFX, forKey: .automationFX)
+        try container.encode(showAutomation, forKey: .showAutomation)
+        try container.encode(insertFX, forKey: .insertFX)
+        try container.encode(mixerNotes, forKey: .mixerNotes)
+        try container.encode(eqHigh, forKey: .eqHigh)
+        try container.encode(eqMid, forKey: .eqMid)
+        try container.encode(eqLow, forKey: .eqLow)
+        try container.encode(quickFX, forKey: .quickFX)
+        try container.encode(quickFXLevel, forKey: .quickFXLevel)
+        try container.encode(ssl, forKey: .ssl)
+    }
+
+    func automationPoints(for kind: AutomationKind) -> [TrackAutomationPoint] {
+        switch kind {
+        case .volume: return volumeAutomation
+        case .speed: return speedAutomation
+        case .effect: return effectAutomation
+        }
+    }
+
+    mutating func setAutomationPoints(_ points: [TrackAutomationPoint], for kind: AutomationKind) {
+        let ordered = points.sorted { $0.bar < $1.bar }
+        switch kind {
+        case .volume: volumeAutomation = ordered
+        case .speed: speedAutomation = ordered
+        case .effect: effectAutomation = ordered
+        }
     }
 }
 
@@ -424,6 +709,14 @@ struct Lyrics: Codable, Hashable {
     var bridge: String
 }
 
+struct SongMark: Identifiable, Codable, Hashable {
+    var id: String
+    var name: String
+    var startBar: Int
+    var lengthBars: Int
+    var colorHex: String
+}
+
 struct ProjectBundle: Identifiable, Codable, Hashable {
     var id: String
     var title: String
@@ -436,8 +729,9 @@ struct ProjectBundle: Identifiable, Codable, Hashable {
     var takes: [VocalTake]
     var updatedAt: Date
     var songBars: Int
+    var songSections: [SongMark]
 
-    init(id: String, title: String, bpm: Int, key: String, scale: String, tracks: [DawTrack], lyrics: Lyrics, contributors: [Contributor], takes: [VocalTake], updatedAt: Date, songBars: Int = 16) {
+    init(id: String, title: String, bpm: Int, key: String, scale: String, tracks: [DawTrack], lyrics: Lyrics, contributors: [Contributor], takes: [VocalTake], updatedAt: Date, songBars: Int = 16, songSections: [SongMark] = []) {
         self.id = id
         self.title = title
         self.bpm = bpm
@@ -449,10 +743,11 @@ struct ProjectBundle: Identifiable, Codable, Hashable {
         self.takes = takes
         self.updatedAt = updatedAt
         self.songBars = songBars
+        self.songSections = songSections
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, bpm, key, scale, tracks, lyrics, contributors, takes, updatedAt, songBars
+        case id, title, bpm, key, scale, tracks, lyrics, contributors, takes, updatedAt, songBars, songSections
     }
 
     init(from decoder: Decoder) throws {
@@ -468,6 +763,7 @@ struct ProjectBundle: Identifiable, Codable, Hashable {
         takes = try container.decode([VocalTake].self, forKey: .takes)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         songBars = try container.decodeIfPresent(Int.self, forKey: .songBars) ?? 16
+        songSections = try container.decodeIfPresent([SongMark].self, forKey: .songSections) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -483,6 +779,7 @@ struct ProjectBundle: Identifiable, Codable, Hashable {
         try container.encode(takes, forKey: .takes)
         try container.encode(updatedAt, forKey: .updatedAt)
         try container.encode(songBars, forKey: .songBars)
+        try container.encode(songSections, forKey: .songSections)
     }
 }
 

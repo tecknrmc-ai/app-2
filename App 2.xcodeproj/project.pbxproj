@@ -24,6 +24,8 @@
 		4E2DC9D430BFF71600371481 /* trap-kick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C630BFF71600371481 /* trap-kick.wav */; };
 		4E2DC9D530BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C830BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 */; };
 		4E2DC9D630BFF71600371481 /* hard-ashtray-kick.wav in Resources */ = {isa = PBXBuildFile; fileRef = 4E2DC9C230BFF71600371481 /* hard-ashtray-kick.wav */; };
+		4E6F346030CD871600D32F65 /* Start.MP4 in Resources */ = {isa = PBXBuildFile; fileRef = 4E6F345F30CD871600D32F65 /* Start.MP4 */; };
+		4E6F346230CD888E00D32F65 /* gemini_generated_video_b0ebd90e.MP4 in Resources */ = {isa = PBXBuildFile; fileRef = 4E6F346130CD888E00D32F65 /* gemini_generated_video_b0ebd90e.MP4 */; };
 		4E9EBEBD30C73A0E00792A57 /* RMC136_Start up_1.mov in Resources */ = {isa = PBXBuildFile; fileRef = 4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */; };
 		4E9EBEBE30C73A0E00792A57 /* PAd_2.MP4 in Resources */ = {isa = PBXBuildFile; fileRef = 4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */; };
 /* End PBXBuildFile section */
@@ -66,6 +68,8 @@
 		4E2DC9C830BFF71600371481 /* u_id15birb4y-deep-kick-397047.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "u_id15birb4y-deep-kick-397047.mp3"; sourceTree = "<group>"; };
 		4E2DC9C930BFF71600371481 /* u_mbgl0qvodl-808-evil-303888.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "u_mbgl0qvodl-808-evil-303888.mp3"; sourceTree = "<group>"; };
 		4E2DC9CA30BFF71600371481 /* van_wiese-808-kick-sample-9192.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "van_wiese-808-kick-sample-9192.mp3"; sourceTree = "<group>"; };
+		4E6F345F30CD871600D32F65 /* Start.MP4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = Start.MP4; sourceTree = "<group>"; };
+		4E6F346130CD888E00D32F65 /* gemini_generated_video_b0ebd90e.MP4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = gemini_generated_video_b0ebd90e.MP4; sourceTree = "<group>"; };
 		4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = "RMC136_Start up_1.mov"; sourceTree = "<group>"; };
 		4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = PAd_2.MP4; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -116,6 +120,8 @@
 		4E2DC8FA30BE8E7B00371481 = {
 			isa = PBXGroup;
 			children = (
+				4E6F346130CD888E00D32F65 /* gemini_generated_video_b0ebd90e.MP4 */,
+				4E6F345F30CD871600D32F65 /* Start.MP4 */,
 				4E9EBEBB30C73A0D00792A57 /* RMC136_Start up_1.mov */,
 				4E9EBEBC30C73A0D00792A57 /* PAd_2.MP4 */,
 				4E2DC9E030BFF80100371481 /* Kick */,
@@ -194,6 +200,7 @@
 				4E2DC8FF30BE8E7B00371481 /* Sources */,
 				4E2DC90030BE8E7B00371481 /* Frameworks */,
 				4E2DC90130BE8E7B00371481 /* Resources */,
+				4E2DC9F130BE8E8300371481 /* Strip AppleDouble */,
 			);
 			buildRules = (
 			);
@@ -321,6 +328,8 @@
 				4E2DC9BD30BFF70700371481 /* wood-rim_G_minor.wav in Resources */,
 				4E2DC9BE30BFF70700371481 /* uptempo-snare-rim-thin-shot_97bpm_D#.wav in Resources */,
 				4E9EBEBD30C73A0E00792A57 /* RMC136_Start up_1.mov in Resources */,
+				4E6F346030CD871600D32F65 /* Start.MP4 in Resources */,
+				4E6F346230CD888E00D32F65 /* gemini_generated_video_b0ebd90e.MP4 in Resources */,
 				4E9EBEBE30C73A0E00792A57 /* PAd_2.MP4 in Resources */,
 				4E2DC9BF30BFF70700371481 /* uicideboy-type-snare-low.wav in Resources */,
 			);
@@ -341,6 +350,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		4E2DC9F130BE8E8300371481 /* Strip AppleDouble */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Strip AppleDouble";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "export COPYFILE_DISABLE=1\nif [ -n \"${TARGET_BUILD_DIR}\" ] && [ -n \"${WRAPPER_NAME}\" ] && [ -d \"${TARGET_BUILD_DIR}/${WRAPPER_NAME}\" ]; then\n  find \"${TARGET_BUILD_DIR}/${WRAPPER_NAME}\" -name '._*' -delete 2>/dev/null || true\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		4E2DC8FF30BE8E7B00371481 /* Sources */ = {
@@ -387,6 +418,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_COVERAGE_MAPPING = NO;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -415,6 +447,8 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -434,10 +468,11 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
-				SDKROOT = iphoneos;
+				SDKROOT = auto;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 			};
@@ -491,9 +526,10 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
-				SDKROOT = iphoneos;
+				SDKROOT = auto;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
 			};
@@ -504,14 +540,26 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_COVERAGE_MAPPING = NO;
+				CODE_SIGN_ENTITLEMENTS = "App 2/App_2_iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "App 2/App_2.entitlements";
 				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"App 2/Preview Content\"";
 				DEVELOPMENT_TEAM = 374LRP6YMJ;
+				ENABLE_APP_SANDBOX = NO;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
+				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = NO;
+				"ENABLE_USER_SELECTED_FILES[sdk=macosx*]" = readwrite;
 				EXCLUDED_SOURCE_FILE_NAMES = "._*";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "RM Music Coach uses the camera for 90-day freestyle pages.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "RM Music Coach meters and records vocal takes in the booth.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -522,11 +570,19 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
+					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "RMC13Globalproductions.App-2";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = NO;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "App 2/App_2-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -537,14 +593,26 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_COVERAGE_MAPPING = NO;
+				CODE_SIGN_ENTITLEMENTS = "App 2/App_2_iOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "App 2/App_2.entitlements";
 				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "\"App 2/Preview Content\"";
 				DEVELOPMENT_TEAM = 374LRP6YMJ;
+				ENABLE_APP_SANDBOX = NO;
+				"ENABLE_APP_SANDBOX[sdk=macosx*]" = YES;
+				ENABLE_CODE_COVERAGE = NO;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = NO;
+				"ENABLE_USER_SELECTED_FILES[sdk=macosx*]" = readwrite;
 				EXCLUDED_SOURCE_FILE_NAMES = "._*";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "RM Music Coach uses the camera for 90-day freestyle pages.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "RM Music Coach meters and records vocal takes in the booth.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -555,11 +623,19 @@
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
+					"@executable_path/../Frameworks",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "RMC13Globalproductions.App-2";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = NO;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "App 2/App_2-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

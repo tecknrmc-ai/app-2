@@ -54,7 +54,7 @@ struct WorkstationView: View {
         case .arrangement:
             ArrangementPage(state: state)
         case .piano:
-            PianoPage(state: state)
+            WorkstationPianoPage(state: state)
         case .soundBanks:
             SoundBanksPage()
         }
@@ -393,7 +393,7 @@ private struct WaveformShape: Shape {
     }
 }
 
-private struct PianoPage: View {
+private struct WorkstationPianoPage: View {
     @ObservedObject var state: WorkstationState
     @State private var filter = 1.0
     @State private var reverb = 0.24

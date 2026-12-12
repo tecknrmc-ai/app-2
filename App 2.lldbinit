@@ -1,0 +1,4 @@
+settings set target.prefer-dynamic-value no-dynamic-values
+settings set target.experimental.swift-discover-implicit-search-paths false
+settings set target.experimental.inject-local-vars false
+settings set target.experimental.swift-allow-explicit-modules false

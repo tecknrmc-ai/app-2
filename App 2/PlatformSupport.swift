@@ -1,0 +1,343 @@
+import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+enum PlatformHaptics {
+    static func medium() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    static func heavy(intensity: CGFloat = 1) {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: intensity)
+        #endif
+    }
+}
+
+enum AudioFilePicker {
+    /// Mac presents an open panel directly. iOS keeps the SwiftUI file importer.
+    static func open(_ done: @escaping ([URL]) -> Void) {
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.wav, .aiff, .mp3, .mpeg4Audio, .audio]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Add"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { response in
+            guard response == .OK else { return }
+            let urls = panel.urls
+            let scopes = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
+            if urls.isEmpty == false { done(urls) }
+            for (url, scoped) in scopes where scoped {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        #else
+        _ = done
+        #endif
+    }
+}
+
+enum PlatformPasteboard {
+    static func copy(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
+extension View {
+    /// iOS keeps the compact nav bar; macOS ignores this API.
+    @ViewBuilder
+    func coachInlineNavTitle() -> some View {
+        #if os(iOS)
+        self.navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+
+    /// Number-pad keyboard is iOS-only.
+    @ViewBuilder
+    func coachNumberPad() -> some View {
+        #if os(iOS)
+        self.keyboardType(.numberPad)
+        #else
+        self
+        #endif
+    }
+
+    /// Disable autocapitalization where iOS offers it.
+    @ViewBuilder
+    func coachNoAutocap() -> some View {
+        #if os(iOS)
+        self.textInputAutocapitalization(.never)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func coachScrollDismissesKeyboard() -> some View {
+        #if os(iOS)
+        self.scrollDismissesKeyboard(.interactively)
+        #else
+        self
+        #endif
+    }
+
+    /// Sheet height hints — no-op on platforms that don't support detents.
+    @ViewBuilder
+    func coachPresentationDetents(_ detents: Set<PresentationDetent>) -> some View {
+        #if os(iOS)
+        self.presentationDetents(detents)
+        #elseif os(macOS)
+        if #available(macOS 13.0, *) {
+            self.presentationDetents(detents)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Full-screen project drawer on phone; standard sheet on Mac.
+    @ViewBuilder
+    func coachFullCover<Content: View>(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
+        #if os(iOS)
+        self.fullScreenCover(isPresented: isPresented, content: content)
+        #else
+        self.sheet(isPresented: isPresented, content: content)
+        #endif
+    }
+
+    #if os(macOS)
+    func coachMacMinWindow(minWidth: CGFloat = 1100, minHeight: CGFloat = 720) -> some View {
+        self.frame(minWidth: minWidth, minHeight: minHeight)
+            .background(MacWindowFullScreenSupport().allowsHitTesting(false))
+    }
+    #else
+    func coachMacMinWindow(minWidth: CGFloat = 1100, minHeight: CGFloat = 720) -> some View {
+        self
+    }
+    #endif
+}
+
+#if os(macOS)
+/// Finder file drop that ignores ordinary clicks, so the arrangement stays usable.
+struct ArrangementFileDrop: NSViewRepresentable {
+    @Binding var isTargeted: Bool
+    var onFiles: ([URL]) -> Void
+
+    func makeNSView(context: Context) -> ArrangementDropNSView {
+        let view = ArrangementDropNSView()
+        view.onTarget = { targeted in
+            DispatchQueue.main.async { isTargeted = targeted }
+        }
+        view.onFiles = { urls in
+            DispatchQueue.main.async { onFiles(urls) }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: ArrangementDropNSView, context: Context) {
+        view.onTarget = { targeted in
+            DispatchQueue.main.async { isTargeted = targeted }
+        }
+        view.onFiles = { urls in
+            DispatchQueue.main.async { onFiles(urls) }
+        }
+    }
+}
+
+final class ArrangementDropNSView: NSView {
+    var onFiles: ([URL]) -> Void = { _ in }
+    var onTarget: (Bool) -> Void = { _ in }
+    private let audioExtensions: Set<String> = ["mp3", "wav", "wave", "aif", "aiff", "m4a", "caf", "flac", "aac", "mp4", "m4b"]
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    /// Only steal the hit while a file drag is on the pasteboard. Clicks fall through to the lanes.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if NSPasteboard(name: .drag).canReadObject(forClasses: [NSURL.self], options: options) {
+            return self
+        }
+        return nil
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard fileURLs(from: sender).contains(where: isAudio) else { return [] }
+        onTarget(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(from: sender).contains(where: isAudio) ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onTarget(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onTarget(false)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onTarget(false)
+        let urls = fileURLs(from: sender).filter(isAudio)
+        let copies = urls.compactMap(localCopy)
+        guard copies.isEmpty == false else { return false }
+        onFiles(copies)
+        return true
+    }
+
+    private func fileURLs(from sender: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+    }
+
+    private func isAudio(_ url: URL) -> Bool {
+        audioExtensions.contains(url.pathExtension.lowercased())
+    }
+
+    private func localCopy(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ext = url.pathExtension.isEmpty ? "wav" : url.pathExtension
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("rmc-drop-\(UUID().uuidString).\(ext)")
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+            return dest
+        }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        do {
+            try data.write(to: dest, options: .atomic)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+}
+
+struct MacPlayKeys: NSViewRepresentable {
+    var store: CoachStore
+
+    func makeCoordinator() -> Coordinator { Coordinator(store: store) }
+
+    func makeNSView(context: Context) -> KeyView {
+        context.coordinator.start()
+        return KeyView(frame: .zero)
+    }
+
+    /// Sits behind the page only to hear keys. It must not take clicks.
+    final class KeyView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func updateNSView(_ nsView: KeyView, context: Context) {
+        context.coordinator.store = store
+    }
+
+    static func dismantleNSView(_ nsView: KeyView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+
+    final class Coordinator {
+        var store: CoachStore
+        private var monitor: Any?
+
+        init(store: CoachStore) { self.store = store }
+
+        func start() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+                self?.handle(event) ?? event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        func handle(_ event: NSEvent) -> NSEvent? {
+            MainActor.assumeIsolated {
+                if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) { return event }
+                let characters = Self.musicalCharacter(event)
+                if characters.isEmpty == false {
+                    let used: Bool
+                    if event.type == .keyDown {
+                        used = store.handleComputerKeyDown(characters, isRepeat: event.isARepeat)
+                    } else {
+                        used = store.handleComputerKeyUp(characters)
+                    }
+                    if used { return nil }
+                }
+                if Self.isTyping(event) { return event }
+                return event
+            }
+        }
+
+        /// Only the field editor of a focused text field should see the key.
+        /// SwiftUI leaves a text view as first responder even when nobody is typing,
+        /// and passing those keys through is what makes the Mac beep.
+        private static func isTyping(_ event: NSEvent) -> Bool {
+            guard let editor = event.window?.firstResponder as? NSTextView else { return false }
+            return editor.isFieldEditor
+        }
+
+        /// ANSI letters and digits, including the keypad, so 1–8 and the piano map
+        /// still play when the event has no character string.
+        private static func musicalCharacter(_ event: NSEvent) -> String {
+            if event.keyCode == 49 { return " " }
+            if let raw = event.charactersIgnoringModifiers?.lowercased(), raw.count == 1,
+               let scalar = raw.unicodeScalars.first, CharacterSet.alphanumerics.contains(scalar) {
+                return raw
+            }
+            let codes: [UInt16: String] = [
+                18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8",
+                83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8",
+                0: "a", 13: "w", 1: "s", 14: "e", 2: "d", 3: "f", 17: "t", 5: "g",
+                16: "y", 4: "h", 32: "u", 38: "j", 40: "k", 6: "z", 7: "x",
+                15: "r", 8: "c", 46: "m", 49: " "
+            ]
+            return codes[event.keyCode] ?? ""
+        }
+    }
+}
+
+private struct MacWindowFullScreenSupport: NSViewRepresentable {
+    func makeNSView(context: Context) -> SupportView { SupportView() }
+    func updateNSView(_ nsView: SupportView, context: Context) {}
+
+    final class SupportView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.collectionBehavior.insert(.fullScreenPrimary)
+        }
+    }
+}
+#endif

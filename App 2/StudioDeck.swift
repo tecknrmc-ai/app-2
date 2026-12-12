@@ -1,24 +1,51 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private final class DropOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = true
+    func take() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard open else { return false }
+        open = false
+        return true
+    }
+}
+
+private final class ArrangementDropBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [URL] = []
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+    func add(_ url: URL) {
+        lock.lock()
+        storage.append(url)
+        lock.unlock()
+    }
+}
 
 struct StudioDeck: View {
-    var wide: Bool
-    var fullArrangement: Bool = false
     @Environment(CoachStore.self) private var store
-    @State private var showChannel = false
-    @State private var showDesk = false
     @State private var showFX = false
+    @State private var showRMXSounds = false
     @State private var scrubBar: Double?
     @State private var barZoom: CGFloat = 64
+    @State private var trackZoom: CGFloat = 1
     @State private var pinchBase: CGFloat = 48
     @State private var pinching = false
     @State private var renamingID: String?
     @State private var renameDraft = ""
-    @State private var showAddTrack = false
+    @FocusState private var laneNameFocused: Bool
+    @State private var audioDropHover = false
+    @State private var dropPreview: [String] = []
     @State private var showBars = false
+    @State private var barDragStart: Int?
     @State private var showGrid = true
     @State private var clipMenuID: String?
-    @State private var showKey = false
-    @State private var showClick = false
     @State private var showTakes = false
     @State private var showInspector = false
     @State private var showTrackRail = true
@@ -26,47 +53,21 @@ struct StudioDeck: View {
     @State private var showMetro = false
     @State private var cycleCapture: (Double, Double)?
     @State private var lassoBox: CGRect?
+    /// Double-click MIDI/instrument track opens this bottom editor.
+    @State private var focusEditorTrackID: String?
+    @State private var autotuneEditTrackID: String?
+    @State private var insertEditTrackID: String?
+    @State private var showPageMenu = false
+    @State private var showArrangementBank = false
 
     var body: some View {
         @Bindable var store = store
-        Group {
-            if fullArrangement {
-                arrangementScreen
-            } else if wide {
-                wideStudio
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        portraitHeader
-                        PeakMeter(meter: store.meter, live: store.monitorOn || store.isRecording, playback: store.playingBeatId != nil, onClear: store.clearClips)
-                        channelMenu
-                        subtabs
-                        lane
-                    }
-                    .padding(.bottom, 16)
-                }
-                .scrollDismissesKeyboard(.interactively)
-            }
-        }
+        arrangementScreen
         .foregroundStyle(.white)
-        .confirmationDialog("Add a track", isPresented: $showAddTrack, titleVisibility: .visible) {
-            Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
-            Button("Instrument · Stereo") { store.addTrack(kind: .instrument, stereo: true) }
-            Button("Vocal · Mono") { store.addTrack(kind: .vocal, stereo: false) }
-            Button("Vocal · Stereo") { store.addTrack(kind: .vocal, stereo: true) }
-            Button("Import loop") {
-                store.pendingKind = .instrument
-                store.pendingStereo = true
-                store.importingStems = true
-            }
-            Button("Import vocal audio") {
-                store.pendingKind = .vocal
-                store.pendingStereo = false
-                store.importingStems = true
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Instrument tracks take MIDI and loops. Vocal tracks take wavs and mic recording.")
+        .onAppear { store.releaseControl() }
+        .sheet(isPresented: $showArrangementBank) {
+            ArrangementSoundBank()
+                .environment(store)
         }
         .sheet(isPresented: $showSettings) { settingsSheet }
         .sheet(isPresented: Binding(get: { store.noteEditTrackID != nil }, set: { if $0 == false { store.noteEditTrackID = nil } })) {
@@ -81,115 +82,94 @@ struct StudioDeck: View {
                 }
                 .background(Color.coachBG)
                 .navigationTitle("Takes")
-                .navigationBarTitleDisplayMode(.inline)
+                .coachInlineNavTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close") { showTakes = false }
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
+            .coachPresentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
-    }
-
-    private var takesButton: some View {
-        Button { showTakes = true } label: {
-            Label("Takes \(store.takes.count)", systemImage: "trash")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .foregroundStyle(store.takes.isEmpty ? .white.opacity(0.35) : Color.coachRose)
-                .background(Color.white.opacity(0.06), in: Capsule())
+        .sheet(isPresented: Binding(get: { autotuneEditTrackID != nil }, set: { if $0 == false { autotuneEditTrackID = nil } })) {
+            AutotuneEditSheet(trackID: autotuneEditTrackID ?? "") { autotuneEditTrackID = nil }
         }
-        .buttonStyle(.plain)
-        .disabled(store.takes.isEmpty)
-    }
-
-    private var portraitHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("RMCTools-RC136C")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    Text("\(store.diskStatus) · \(store.bpm) BPM")
-                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(Color.coachMint)
-                    Text("\(store.songTitle) · \(store.currentBeat.key)")
-                        .font(.subheadline.weight(.heavy))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button { store.saveNow() } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .buttonStyle(.plain)
-                .padding(8)
-                .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 10))
-                Button {
-                    store.arrangementFull = true
-                } label: {
-                    Text("Full")
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color.white, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                takesButton
-            }
-            studioActions
-            clocks
-            sessionTools
-            if store.countIn > 0 {
-                Text("COUNT \(store.countInReadout)")
-                    .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(6)
-                    .background(Color.coachAmber, in: RoundedRectangle(cornerRadius: 8))
+        .onChange(of: store.mixerAutotuneEditID) { _, id in
+            if let id { autotuneEditTrackID = id }
+            store.mixerAutotuneEditID = nil
+        }
+        .sheet(isPresented: Binding(get: { insertEditTrackID != nil }, set: { if $0 == false { insertEditTrackID = nil } })) {
+            MixerInsertSheet(trackID: insertEditTrackID ?? "") { insertEditTrackID = nil }
+        }
+        .onAppear {
+            store.warmStudioAudio()
+            store.sync.attach(store)
+            store.refreshCaptureInputs()
+            store.refreshPlaybackDevices()
+            store.setPlaybackOutput(store.playbackDeviceID, announce: false)
+        }
+        .task {
+            while Task.isCancelled == false {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                store.refreshCaptureInputs()
             }
         }
-        .padding(12)
-        .background(Color.coachCard, in: RoundedRectangle(cornerRadius: 18))
+        .sheet(isPresented: $showBars) { barSheet }
+        .focusable()
+        .onKeyPress(.delete) {
+            guard laneNameFocused == false, renamingID == nil else { return .ignored }
+            deleteFromKeyboard()
+            return .handled
+        }
+        .onKeyPress(.deleteForward) {
+            guard laneNameFocused == false, renamingID == nil else { return .ignored }
+            deleteFromKeyboard()
+            return .handled
+        }
+        .onKeyPress(.space, phases: .down) { press in
+            guard store.sessionOpen, store.pianoFull == false, store.padPianoMode == false else { return .ignored }
+            guard press.modifiers.contains(.command) == false else { return .ignored }
+            guard store.claimTransportKey() else { return .handled }
+            store.toggleArrangement()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "rR"), phases: .down) { press in
+            guard store.studioKeysActive, store.pianoFull == false, store.padPianoMode == false else { return .ignored }
+            guard press.modifiers.contains(.command) == false else { return .ignored }
+            guard store.claimTransportKey() else { return .handled }
+            store.toggleRecord()
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "1234"), phases: .down) { press in
+            guard store.studioKeysActive, let key = Int(press.characters) else { return .ignored }
+            applyStudioNumberKey(key)
+            return .handled
+        }
+        .onChange(of: store.studioNumberKey) { _, key in
+            guard key > 0 else { return }
+            applyStudioNumberKey(key)
+            store.studioNumberKey = 0
+        }
     }
 
-    private var wideStudio: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                studioTitle
-                commandBar
-                HStack(spacing: 0) {
-                    if showChannel {
-                        panel("Channel", close: { showChannel = false }) { inspector }
-                            .frame(width: min(geo.size.width * 0.46, max(160, geo.size.width - 240)))
-                    }
-                    VStack(spacing: 0) {
-                        if showDesk {
-                            subtabs
-                                .padding(.horizontal, 8)
-                                .padding(.top, 8)
-                            ScrollView { lane.padding(12) }
-                        } else {
-                            timeline
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    if showFX {
-                        panel("Playback", close: { showFX = false }) { effectsRail }
-                            .frame(width: min(250, geo.size.width * 0.32))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+    private func applyStudioNumberKey(_ key: Int) {
+        switch key {
+        case 1:
+            store.pickTrack("trk-master")
+            store.sync.selectTrack("trk-master")
+            store.sync.destination = .master
+            store.studioChannelOpen = true
+            showInspector = true
+        case 2:
+            store.subview = .mixer
+        case 3:
+            store.openPadScreen()
+        case 4:
+            store.openPianoScreen()
+        default:
+            break
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 
     private func panel<Content: View>(_ title: String, close: @escaping () -> Void, @ViewBuilder content: () -> Content) -> some View {
@@ -213,32 +193,83 @@ struct StudioDeck: View {
         .background(Color.coachCard)
     }
 
-    private var studioTitle: some View {
-        HStack(spacing: 8) {
-            Text("RMCTools-RC136C")
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 2)
-        .background(Color.coachCard)
-    }
-
     private var commandBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 10) {
-            StudioToggle(system: "arrow.uturn.backward", title: "Back", on: store.canUndo, tint: .white) {
+        @Bindable var store = store
+        return HStack(spacing: 8) {
+            RMPadMenuButton(open: $showPageMenu)
+            studioMenuButton
+            transportButtons
+            captureMenu
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+            Text(store.displaySongTitle)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .frame(maxWidth: 140)
+            if store.saveProgress > 0 {
+                ProgressView(value: min(1, store.saveProgress))
+                    .frame(width: 56)
+            }
+            StudioToggle(system: "arrow.uturn.backward", title: "Undo", on: store.canUndo, tint: .white) {
                 store.undo()
             }
-            transportButtons
+            StudioToggle(system: "arrow.uturn.forward", title: "Redo", on: store.canRedo, tint: .white) {
+                store.redo()
+            }
+            HardwareClick { showBars = true } label: {
+                TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
+                    HStack(spacing: 10) {
+                        readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
+                        readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
+                    }
+                }
+            }
             tempoStepper
-            studioToggles
-            readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
+            Menu {
+                Picker("Key", selection: $store.tuneKey) {
+                    ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
+                }
+                Picker("Scale", selection: $store.tuneScale) {
+                    ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
+                }
+            } label: {
+                Text("\(store.tuneKey) \(store.tuneScale)")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.coachSky)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            HardwareClick {
+                store.addTrack(kind: .instrument, stereo: true)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Add")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                }
+                .foregroundStyle(.black)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.coachAmber, in: Capsule())
+            }
+            .help("Adds a channel. The same track appears in the arrangement.")
+            SessionPeakBar(full: true, onClear: { store.clearClips() })
+                .frame(maxWidth: 360)
             Spacer(minLength: 4)
-            StudioToggle(system: "slider.vertical.3", title: "Channel", on: showChannel, tint: .white) { showChannel.toggle() }
-            StudioToggle(system: "square.grid.2x2", title: "Desk", on: showDesk, tint: .white) { showDesk.toggle() }
+            HardwareClick { showRMXSounds.toggle() } label: {
+                Text("RMXSounds")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(showRMXSounds ? Color.black : Color.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(showRMXSounds ? Color.coachAmber : Color.white.opacity(0.08), in: Capsule())
+            }
+            .help("Opens the sound bank on the right. Drag a loop onto the arrangement.")
+            StudioToggle(system: "slider.vertical.3", title: "Channel", on: store.studioChannelOpen, tint: .white) { store.studioChannelOpen.toggle() }
             StudioToggle(system: "waveform", title: "FX", on: showFX, tint: .white) { showFX.toggle() }
             StudioToggle(system: "square.grid.2x2.fill", title: "RMPAD", on: store.padFull, tint: .coachAmber) {
                 store.openPadScreen()
@@ -246,51 +277,50 @@ struct StudioDeck: View {
             StudioToggle(system: "pianokeys", title: "Piano", on: store.pianoFull, tint: .coachSky) {
                 store.openPianoScreen()
             }
-            StudioToggle(system: "trash", title: "Takes", on: showTakes, tint: .coachRose) { showTakes = true }
-            StudioToggle(system: "gearshape", title: "Settings", on: showSettings, tint: .white) { showSettings = true }
-            StudioToggle(system: "folder", title: "Projects", on: store.showProjects, tint: .coachSky) {
-                store.sanitizeProjects()
-                store.showProjects = true
             }
-            StudioToggle(system: "plus.square", title: "New", on: false, tint: .coachMint) { store.blankProject() }
-            StudioToggle(system: "metronome", title: "Metro", on: showMetro, tint: .coachAmber) { showMetro = true }
-            StudioToggle(system: "square.and.arrow.down", title: "Save", on: true, tint: .coachMint) { store.saveNow() }
-            StudioToggle(system: fullArrangement ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", title: fullArrangement ? "Close" : "Full", on: fullArrangement, tint: .white) {
-                store.arrangementFull.toggle()
-            }
-            if !fullArrangement {
-                StudioToggle(system: "iphone", title: "Mini", on: false, tint: .coachAmber) { store.dawLandscape = false }
+            .padding(.vertical, 8)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        }
-        .frame(height: 62)
-        .background(.ultraThinMaterial)
+        .frame(height: 82)
+        .background(Color(red: 13/255, green: 17/255, blue: 26/255).opacity(0.92))
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
     }
 
-    private var studioToggles: some View {
-        HStack(spacing: 6) {
-            StudioToggle(system: store.clickOn ? "metronome.fill" : "metronome", title: "Click", on: store.clickOn, tint: .coachAmber) {
-                store.toggleClick()
+    private var studioMenuButton: some View {
+        Menu {
+            Button("Settings", systemImage: "gearshape") { showSettings = true }
+            Button("Projects", systemImage: "folder") {
+                store.sanitizeProjects()
+                store.showProjects = true
             }
-            StudioToggle(system: "repeat", title: "Loop", on: store.loopOn, tint: .coachSky) {
-                store.loopOn.toggle()
-            }
-            StudioToggle(system: "number", title: store.countInLabel, on: true, tint: .coachRose) {
-                store.cycleCountIn()
-            }
+            Button("New", systemImage: "plus.square") { store.blankProject() }
+            Button("Metronome", systemImage: "metronome") { showMetro = true }
+            Divider()
+            Button(store.loopOn ? "Loop On" : "Loop Off", systemImage: "repeat") { store.loopOn.toggle() }
+            Button("Loop 4 Bars") { store.setLoopLength(4) }
+            Button("Loop 8 Bars") { store.setLoopLength(8) }
+            Button("Count-In \(store.countInLabel)") { store.cycleCountIn() }
+            Divider()
+            Button("Save", systemImage: "square.and.arrow.down") { store.saveNow() }
+        } label: {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
     }
 
     private var tempoStepper: some View {
         HStack(spacing: 0) {
-            Button { store.nudgeTempo(-1) } label: {
+            HardwareClick { store.nudgeTempo(-1) } label: {
                 Image(systemName: "minus")
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 28, height: 32)
             }
-            .buttonStyle(.plain)
             VStack(spacing: 0) {
                 Text("\(store.bpm)")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -299,37 +329,53 @@ struct StudioDeck: View {
                     .foregroundStyle(.white.opacity(0.45))
             }
             .frame(minWidth: 40)
-            Button { store.nudgeTempo(1) } label: {
+            HardwareClick { store.nudgeTempo(1) } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .bold))
                     .frame(width: 28, height: 32)
             }
-            .buttonStyle(.plain)
         }
         .foregroundStyle(.white)
         .background(Color.white.opacity(0.08), in: Capsule())
     }
 
-    private var clocks: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
-                readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
-            if !wide {
-                StudioToggle(system: "arrow.uturn.backward", title: "Back", on: store.canUndo, tint: .white) {
-                    store.undo()
+    private var captureMenu: some View {
+        Menu {
+            if store.captureInputs.isEmpty {
+                Button("Plug in earphones or an interface") { store.refreshCaptureInputs() }
+            }
+            ForEach(store.captureInputs) { input in
+                Button {
+                    store.useCaptureInput(input.id)
+                } label: {
+                    if input.id == store.selectedCaptureID {
+                        Label("\(input.name) · \(input.kind)", systemImage: "checkmark")
+                    } else {
+                        Text("\(input.name) · \(input.kind)")
+                    }
                 }
-                transportButtons
-                studioToggles
             }
-                tempoStepper
-                Text("\(store.tuneKey) \(store.tuneScale)")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.coachSky)
+            Divider()
+            Button("Use on Vocal Track") { store.chooseExternalLane("vocal") }
+            Button("Use Interface on Instrument") { store.chooseExternalLane("instrument") }
+            Button("Refresh Inputs") { store.refreshCaptureInputs() }
+        } label: {
+            VStack(spacing: 1) {
+                Text(store.captureKind == "None" ? "NO INPUT" : store.captureKind.uppercased())
+                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                Text(store.externalRecordLane == "instrument" ? "INST" : "VOCAL")
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
             }
-            .padding(8)
+            .foregroundStyle(store.captureKind == "Interface" ? Color.coachMint : (store.captureKind == "Earphones" ? Color.coachSky : Color.white.opacity(0.45)))
+            .frame(minWidth: 78, minHeight: 36)
+            .padding(.horizontal, 6)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 12))
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(store.captureName)
+        .onAppear { store.refreshCaptureInputs() }
     }
 
     private var transportButtons: some View {
@@ -345,36 +391,11 @@ struct StudioDeck: View {
             TransportGlyph(system: store.isRecording ? "stop.circle.fill" : "record.circle", tint: .coachRose, prominent: store.isRecording) {
                 store.toggleRecord()
             }
+            TransportGlyph(system: store.clickOn ? "metronome.fill" : "metronome", tint: store.clickOn ? .coachAmber : .white) {
+                store.toggleClick()
+            }
             TransportGlyph(system: "plus") { store.simulateTake() }
         }
-    }
-
-    private var studioActions: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                actionChip("Settings", "gearshape") { showSettings = true }
-                actionChip("Projects", "folder") {
-                    store.sanitizeProjects()
-                    store.showProjects = true
-                }
-                actionChip("New", "plus.square") { store.blankProject() }
-                actionChip("Save", "square.and.arrow.down") { store.saveNow() }
-                actionChip("RMPAD", "square.grid.2x2.fill") { store.openPadScreen() }
-                actionChip("Piano", "pianokeys") { store.openPianoScreen() }
-                actionChip("Metro", "metronome") { showMetro = true }
-            }
-        }
-    }
-
-    private func actionChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color.white.opacity(0.08), in: Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     private var channelMenu: some View {
@@ -421,16 +442,47 @@ struct StudioDeck: View {
                     }
                     Toggle("Loop", isOn: $store.loopOn)
                 }
+                Section("Sound Output") {
+                    Text(store.playbackDevices.contains { $0.kind == "Interface" } ? "An interface is connected. Choose it to play through the interface, or keep the computer speakers." : "Playing through the computer speakers.")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                    Button("Refresh Devices") {
+                        store.refreshPlaybackDevices()
+                        store.refreshCaptureInputs()
+                    }
+                    ForEach(store.playbackDevices) { device in
+                        Button(store.playbackDeviceID == device.id ? "\(device.kind) · \(device.name)  ✓" : "\(device.kind) · \(device.name)") {
+                            store.setPlaybackOutput(device.id)
+                        }
+                    }
+                }
+                Section("Sound Input") {
+                    Text(store.captureKind == "Interface" ? "Interface connected. Use it on the vocal track or the external instrument track." : (store.captureKind == "Earphones" ? "Earphones connected. Record temporary vocals on the vocal track." : "Plug in Apple earphones or an interface."))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                    if store.captureInputs.isEmpty {
+                        Button("Plug in earphones or an interface") { store.refreshCaptureInputs() }
+                    }
+                    ForEach(store.captureInputs) { input in
+                        Button(input.id == store.selectedCaptureID ? "\(input.kind) · \(input.name)  ✓" : "\(input.kind) · \(input.name)") {
+                            store.useCaptureInput(input.id)
+                        }
+                    }
+                    Button("Use on Vocal Track") { store.chooseExternalLane("vocal") }
+                    Button("Use Interface on Instrument") { store.chooseExternalLane("instrument") }
+                }
+            }
+            .onAppear {
+                store.refreshPlaybackDevices()
+                store.refreshCaptureInputs()
             }
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { showSettings = false }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .coachPresentationDetents([.medium, .large])
     }
 
     private let maxBarZoom: CGFloat = 480
@@ -439,6 +491,8 @@ struct StudioDeck: View {
         @Bindable var store = store
         let track = store.selectedTrack
         return VStack(spacing: 8) {
+            RMCChannelStripView()
+                .frame(maxHeight: 460)
             Text(track.name)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .lineLimit(1)
@@ -448,7 +502,7 @@ struct StudioDeck: View {
             PanKnob(pan: track.pan, color: track.color, compact: true) { value in
                 store.updateTrack(track.id) { $0.pan = value }
             }
-            StudioFader(db: track.faderDb, color: track.color, meter: store.stripMeters[track.id] ?? MeterState(), compact: false, horizontal: false) { value in
+            StudioFader(db: track.faderDb, color: track.color, meterTrackID: track.id, compact: false, horizontal: false) { value in
                 store.updateTrack(track.id) { $0.faderDb = value }
             }
             .frame(maxHeight: .infinity)
@@ -470,60 +524,6 @@ struct StudioDeck: View {
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.coachInset)
-    }
-
-    private var sessionTools: some View {
-        @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 6) {
-            Button { showKey.toggle() } label: {
-                HStack {
-                    Text("Key")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Spacer()
-                    Text("\(store.tuneKey) \(store.tuneScale)")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.coachSky)
-                    Image(systemName: showKey ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-            }
-            .buttonStyle(.plain)
-            if showKey {
-                HStack {
-                    Picker("Key", selection: $store.tuneKey) {
-                        ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
-                    }
-                    .labelsHidden()
-                    Picker("Scale", selection: $store.tuneScale) {
-                        ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
-                    }
-                    .labelsHidden()
-                }
-            }
-            Button { showClick.toggle() } label: {
-                HStack {
-                    Text("Metronome")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Spacer()
-                    Text(store.clickOn ? "On" : "Off")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(store.clickOn ? Color.coachAmber : .white.opacity(0.45))
-                    Image(systemName: showClick ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-            }
-            .buttonStyle(.plain)
-            if showClick {
-                HStack {
-                    StudioToggle(system: store.clickOn ? "metronome.fill" : "metronome", title: store.clickOn ? "On" : "Off", on: store.clickOn, tint: .coachAmber) {
-                        store.toggleClick()
-                    }
-                    SSLSlider(value: $store.clickGain, range: 0...1, tint: .coachAmber)
-                }
-            }
-        }
     }
 
     private var studioMenu: some View {
@@ -550,13 +550,11 @@ struct StudioDeck: View {
                 Text("PLAYBACK")
                     .font(.system(size: 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(Color.coachMint)
-                PeakMeter(meter: store.meter, live: store.monitorOn || store.isRecording, playback: store.playingBeatId != nil, onClear: store.clearClips)
                 if store.isRecording {
                     Text(store.meter.hz > 55 ? String(format: "LIVE  %.0f Hz", store.meter.hz) : "LIVE  waiting for input")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
                         .foregroundStyle(Color.coachRose)
                 }
-                sessionTools
                 Toggle(isOn: $store.tuneOn) {
                     Text("AUTOTUNE")
                         .font(.system(size: 11, weight: .heavy, design: .monospaced))
@@ -586,6 +584,15 @@ struct StudioDeck: View {
         guard let clipID = store.selectedClipId,
               let track = store.tracks.first(where: { $0.clips.contains { $0.id == clipID } }) else { return }
         store.deleteClip(trackID: track.id, clipID: clipID)
+    }
+
+    /// Delete removes the selected clip. With no clip selected, it removes the selected track.
+    private func deleteFromKeyboard() {
+        if store.selectedClipId != nil {
+            deleteSelection()
+            return
+        }
+        store.deleteSelectedArrangementTrack()
     }
 
     private var subtabs: some View {
@@ -623,38 +630,29 @@ struct StudioDeck: View {
     private var arrangementScreen: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                studioTitle
                 commandBar
                 studioMenu
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                if store.countIn > 0 {
-                    Text("COUNT \(store.countInReadout)")
-                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(6)
-                        .background(Color.coachAmber)
-                }
+                    .padding(.top, 6)
                 HStack(spacing: 0) {
-                    if showChannel {
-                        panel("Channel", close: { showChannel = false }) { inspector }
-                            .frame(width: min(geo.size.width * 0.46, max(160, geo.size.width - 240)))
-                    }
-                    if showDesk {
-                        panel("Desk", close: { showDesk = false }) {
-                            VStack(spacing: 0) {
-                                subtabs
-                                    .padding(.horizontal, 8)
-                                    .padding(.top, 8)
-                                ScrollView { lane.padding(12) }
-                            }
-                        }
-                        .frame(width: min(360, geo.size.width * 0.42))
+                    if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
+                        arrangementChannelStrip
                     }
                     Group {
-                        if store.subview == .timeline || store.subview == .splits {
+                        if store.studioMixerSplit && (store.subview == .timeline || store.subview == .splits) {
+                            VStack(spacing: 0) {
+                                timeline
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.2))
+                                    .frame(height: 1)
+                                mixer
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                        } else if store.subview == .timeline || store.subview == .splits {
                             timeline
+                        } else if store.subview == .mixer {
+                            mixer
                         } else {
                             ScrollView { lane.padding(12) }
                         }
@@ -665,6 +663,10 @@ struct StudioDeck: View {
                         panel("FX", close: { showFX = false }) { effectsRail }
                             .frame(width: min(250, geo.size.width * 0.32))
                     }
+                    if showRMXSounds {
+                        RMXSoundsPanel { showRMXSounds = false }
+                            .frame(width: min(400, max(300, geo.size.width * 0.34)))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
@@ -674,13 +676,65 @@ struct StudioDeck: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        .overlay(alignment: .topLeading) {
+            if showPageMenu {
+                RMPadMenuPanel { showPageMenu = false }
+                    .padding(.top, 108)
+                    .padding(.leading, 12)
+            }
+        }
+    }
+
+    private var arrangementChannelStrip: some View {
+        GeometryReader { geo in
+            let id = store.sync.selectedTrackID
+            let track = store.tracks.first { $0.id == id } ?? store.studioArrangementTracks.first
+            let stripID = track?.id ?? id
+            ChannelStripColumnView(
+                state: arrangementStripState(stripID),
+                compact: false,
+                mixerPage: true,
+                stripWidth: 196,
+                stripHeight: geo.size.height,
+                selectionID: store.sync.selectedTrackID,
+                tone: StripTone(track: store.tracks.first { $0.id == stripID }),
+                ssl: store.tracks.first { $0.id == stripID }?.ssl ?? SSLChannel()
+            )
+            .equatable()
+            .frame(width: 196, height: geo.size.height, alignment: .top)
+            .background(SSLMetal.frame)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            )
+        }
+        .frame(width: 208)
+        .frame(maxHeight: .infinity)
+        .padding(.leading, 8)
+    }
+
+    private func arrangementStripState(_ id: String) -> ChannelStripState {
+        if let strip = store.sync.strip(for: id) { return strip }
+        if let track = store.tracks.first(where: { $0.id == id }) {
+            return ChannelStripState.make(
+                trackID: track.id,
+                number: 1,
+                name: track.name,
+                hex: track.hex,
+                type: track.id == "trk-master" ? .master : (track.kind == .instrument ? .instrument : .audio),
+                stereo: track.stereo,
+                instrument: track.kind == .instrument
+            )
+        }
+        return ChannelStripState.make(trackID: id, number: 1, name: "Channel", hex: "38BDF8", type: .audio, stereo: false, instrument: false)
     }
 
     private var songGrid: some View {
         @Bindable var store = store
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(store.songTitle.isEmpty ? "Untitled" : store.songTitle)
+                Text(store.displaySongTitle)
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button("Blank session") { store.blankProject() }
@@ -761,68 +815,31 @@ struct StudioDeck: View {
 
     private var timeline: some View {
         VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Button {
-                    showAddTrack = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.coachMint)
-                Button {
-                    showBars = true
-                } label: {
-                    Label("\(store.songBars) bars", systemImage: "music.note.list")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Color.coachAmber.opacity(0.16), in: Capsule())
-                        .foregroundStyle(Color.coachAmber)
-                }
-                .buttonStyle(.plain)
-                Button {
-                    showTrackRail.toggle()
-                } label: {
-                    Label(showTrackRail ? "Tracks" : "Tracks", systemImage: showTrackRail ? "sidebar.left" : "sidebar.right")
+                PressClick { showTrackRail.toggle() } label: {
+                    Label("Tracks", systemImage: showTrackRail ? "sidebar.left" : "sidebar.right")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
                         .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
                 }
-                .buttonStyle(.plain)
-                Button { store.setLoopLength(4) } label: {
-                    Text("4")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .frame(width: 28, height: 28)
-                        .background(store.loopOn && Int(store.loopBars) == 4 ? Color.coachSky.opacity(0.22) : Color.white.opacity(0.08), in: Capsule())
-                        .foregroundStyle(store.loopOn && Int(store.loopBars) == 4 ? Color.coachSky : .white.opacity(0.8))
-                }
-                .buttonStyle(.plain)
-                Button { store.setLoopLength(8) } label: {
-                    Text("8")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .frame(width: 28, height: 28)
-                        .background(store.loopOn && Int(store.loopBars) == 8 ? Color.coachSky.opacity(0.22) : Color.white.opacity(0.08), in: Capsule())
-                        .foregroundStyle(store.loopOn && Int(store.loopBars) == 8 ? Color.coachSky : .white.opacity(0.8))
-                }
-                .buttonStyle(.plain)
                 ArrangeMenus(gridOn: showGrid) { showGrid.toggle() }
-                Spacer(minLength: 4)
-                if store.selectedClipId != nil {
-                    Button { deleteSelection() } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 12, weight: .bold))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.coachRose)
-                    .frame(width: 28)
-                }
+                arrangementZoomControls
+            }
             }
             .frame(height: 44)
             .padding(.horizontal, 8)
+            ArrangementSignatureBar(onUpload: {
+                #if os(macOS)
+                AudioFilePicker.open { urls in
+                    store.importArrangementFiles(urls)
+                }
+                #else
+                showArrangementBank = true
+                #endif
+            })
             if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
                 clipActionBar(track: hit.0, clip: hit.1)
                     .padding(.horizontal, 8)
@@ -835,8 +852,13 @@ struct StudioDeck: View {
                 if showTrackRail || rollTrackID != nil {
                     VStack(spacing: 0) {
                         if showTrackRail {
-                            Color.clear.frame(height: rowHeight)
-                            ForEach(store.arrangementTracks) { track in
+                            Image("BAnner")
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: laneLabelWidth, height: rowHeight)
+                                .clipped()
+                                .allowsHitTesting(false)
+                            ForEach(timelineTracks) { track in
                                 laneLabel(track)
                                 Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
                             }
@@ -844,21 +866,37 @@ struct StudioDeck: View {
                             Color.clear.frame(height: tracksBlockHeight)
                         }
                         if let rollTrackID {
+                            HStack {
+                                Text("EDIT")
+                                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(Color.coachSky)
+                                Spacer()
+                                Button {
+                                    focusEditorTrackID = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
                             ArrangeKeyColumn(trackID: rollTrackID, height: 220)
                                 .frame(height: 220)
                         }
                     }
                     .frame(width: showTrackRail ? laneLabelWidth : 92)
-                    .clipped()
+                    .padding(.leading, 8)
                 }
                 ScrollView(.horizontal, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 0) {
                         ruler
-                        ForEach(store.arrangementTracks) { track in
+                        ForEach(timelineTracks) { track in
                             timelineLane(track)
                             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
                         }
                         if let rollTrackID {
+                            Color.clear.frame(height: 28)
                             ArrangeRollGrid(trackID: rollTrackID, barWidth: barWidth, height: 220, showsPlayhead: false) { clipID, _ in
                                 clipMenuID = clipID
                             }
@@ -866,9 +904,15 @@ struct StudioDeck: View {
                         }
                     }
                     .frame(width: laneWidth, alignment: .leading)
+                    .contentShape(Rectangle())
                     .overlay { arrangementOverlay }
-                    .clipped()
+                    .animation(nil, value: store.songBars)
+                    .transaction { txn in
+                        if barDragStart != nil { txn.disablesAnimations = true }
+                    }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .coordinateSpace(name: "arrangeViewport")
                 .contentMargins(.horizontal, 0, for: .scrollContent)
                 .defaultScrollAnchor(.leading)
                 .simultaneousGesture(arrangementZoom)
@@ -883,25 +927,235 @@ struct StudioDeck: View {
             .scrollDisabled(store.arrangeTool == .lasso)
             .contentMargins(0, for: .scrollContent)
         }
-        .background(Color.coachCard)
-        .sheet(isPresented: $showBars) { barSheet }
+        .background(Color(red: 13/255, green: 17/255, blue: 26/255))
+        #if os(macOS)
+        .overlay {
+            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
+                store.importArrangementFiles(urls)
+                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+        #else
+        .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
+        #endif
+        .overlay {
+            if audioDropHover {
+                dropPreviewCard
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var arrangementAudioTypes: [UTType] {
+        var types: [UTType] = [.audio, .wav, .mp3, .aiff, .mpeg4Audio]
+        for ext in ["aif", "caf", "flac", "aac", "m4a", "mp4"] {
+            if let type = UTType(filenameExtension: ext) { types.append(type) }
+        }
+        return types
+    }
+
+    private var arrangementDropTypes: [UTType] {
+        var types = arrangementAudioTypes + [.fileURL, .audio, .data, .item]
+        if let mpeg = UTType(filenameExtension: "m4a") { types.append(mpeg) }
+        return types
+    }
+
+    private var dropPreviewCard: some View {
+        let staged = store.pendingArrangementAudio
+        let names = staged.map(\.displayName)
+        let title = names.isEmpty ? (dropPreview.first ?? "Audio file") : names.joined(separator: ", ")
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(audioDropHover ? "Drop to add" : "Audio ready")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.coachSky.opacity(0.85))
+                    .frame(width: max(96, barWidth * 4), height: 36)
+                    .overlay(alignment: .leading) {
+                        Text(title)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(.black)
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                    }
+                if staged.isEmpty == false {
+                    Text(staged.map { Self.clock($0.seconds) }.joined(separator: "  "))
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(red: 16/255, green: 20/255, blue: 30/255).opacity(0.92), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.coachAmber, lineWidth: 1.5))
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private func arrangementDrop(providers: [NSItemProvider]) -> Bool {
+        guard providers.isEmpty == false else { return false }
+        let hinted = providers.compactMap(\.suggestedName).filter { $0.isEmpty == false }
+        dropPreview = hinted.isEmpty ? ["Audio file"] : hinted
+        let box = ArrangementDropBox()
+        let group = DispatchGroup()
+        for provider in providers {
+            group.enter()
+            let gate = DropOnce()
+            let finish: (URL?) -> Void = { url in
+                guard gate.take() else { return }
+                if let url { box.add(url) }
+                group.leave()
+            }
+            Self.loadDroppedFile(provider, done: finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { finish(nil) }
+        }
+        let urls = box
+        group.notify(queue: .main) {
+            let found = urls.urls
+            Task { @MainActor in
+                dropPreview = []
+                audioDropHover = false
+                if found.isEmpty {
+                    store.flash("Could not read that file. Use wav, mp3, aiff, or m4a.")
+                } else {
+                    store.importArrangementFiles(found)
+                    for url in found { try? FileManager.default.removeItem(at: url) }
+                }
+            }
+        }
+        return true
+    }
+
+    private static func loadDroppedFile(_ provider: NSItemProvider, done: @escaping (URL?) -> Void) {
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let url = fileURL(from: item) {
+                    done(readableCopy(of: url))
+                } else {
+                    loadAudioFile(provider, done: done)
+                }
+            }
+            return
+        }
+        loadAudioFile(provider, done: done)
+    }
+
+    /// Copies inside the provider callback. File-representation URLs disappear when that callback returns.
+    private static func loadAudioFile(_ provider: NSItemProvider, done: @escaping (URL?) -> Void) {
+        let candidates = [UTType.audio.identifier, UTType.wav.identifier, UTType.mp3.identifier, UTType.aiff.identifier, UTType.data.identifier]
+        if let id = candidates.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) {
+            provider.loadFileRepresentation(forTypeIdentifier: id) { url, _ in
+                if let url {
+                    done(readableCopy(of: url))
+                } else {
+                    loadObjectURL(provider) { found in
+                        done(found.flatMap { readableCopy(of: $0) })
+                    }
+                }
+            }
+            return
+        }
+        loadObjectURL(provider) { url in
+            done(url.flatMap { readableCopy(of: $0) })
+        }
+    }
+
+    private static func loadObjectURL(_ provider: NSItemProvider, done: @escaping (URL?) -> Void) {
+        guard provider.canLoadObject(ofClass: URL.self) else {
+            done(nil)
+            return
+        }
+        _ = provider.loadObject(ofClass: URL.self) { object, _ in
+            done(object)
+        }
+    }
+
+    private static func fileURL(from item: NSSecureCoding?) -> URL? {
+        if let url = item as? URL { return url }
+        if let url = item as? NSURL { return url as URL }
+        if let data = item as? Data {
+            if let url = URL(dataRepresentation: data, relativeTo: nil) { return url }
+            var stale = false
+            #if os(macOS)
+            let bookmarkOptions: URL.BookmarkResolutionOptions = [.withSecurityScope]
+            #else
+            let bookmarkOptions: URL.BookmarkResolutionOptions = []
+            #endif
+            if let url = try? URL(resolvingBookmarkData: data, options: bookmarkOptions, relativeTo: nil, bookmarkDataIsStale: &stale) {
+                return url
+            }
+            if let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), text.isEmpty == false {
+                if text.hasPrefix("file:") { return URL(string: text) }
+                if text.hasPrefix("/") { return URL(fileURLWithPath: text) }
+            }
+        }
+        if let string = item as? String {
+            let text = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("file:") { return URL(string: text) }
+            if text.hasPrefix("/") { return URL(fileURLWithPath: text) }
+            return URL(string: text)
+        }
+        return nil
+    }
+
+    private static func readableCopy(of url: URL) -> URL? {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let ext = url.pathExtension.isEmpty ? "wav" : url.pathExtension
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("rmc-drop-\(UUID().uuidString).\(ext)")
+        if FileManager.default.fileExists(atPath: temp.path) {
+            try? FileManager.default.removeItem(at: temp)
+        }
+        if (try? FileManager.default.copyItem(at: url, to: temp)) != nil {
+            return temp
+        }
+        if let data = try? Data(contentsOf: url) {
+            do {
+                try data.write(to: temp, options: .atomic)
+                return temp
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private var timelineTracks: [DawTrack] {
+        store.studioArrangementTracks
     }
 
     private var laneWidth: CGFloat { CGFloat(max(1, store.songBars)) * barWidth }
 
     private var tracksBlockHeight: CGFloat {
-        let rows = CGFloat(store.arrangementTracks.count)
-        return rowHeight + rows * rowHeight + rows
+        let rows = timelineTracks.reduce(CGFloat(0)) { partial, track in
+            partial + rowHeight + (track.showAutomation ? automationLaneHeight : 0) + 1
+        }
+        return rowHeight + rows
     }
 
-    /// Piano roll follows the selected track. Pad lanes edit the RMPad clip and stay on that track.
+    /// Double-click MIDI/instrument track opens a full-width mini editor under the arrangement.
     private var rollTrackID: String? {
-        let id = store.selectedTrackId
+        guard let id = focusEditorTrackID else { return nil }
         guard id != "trk-master" else { return nil }
-        if id == "trk-rmpad" || id.hasPrefix("trk-pad-") {
-            return store.tracks.contains { $0.id == "trk-rmpad" } ? "trk-rmpad" : nil
-        }
         return store.tracks.contains { $0.id == id } ? id : nil
+    }
+
+    private func openTrackEditor(_ track: DawTrack) {
+        #if os(macOS)
+        guard track.kind == .instrument || track.id == "trk-piano" || track.id.hasPrefix("trk-inst-") else { return }
+        store.pickTrack(track.id)
+        focusEditorTrackID = track.id
+        #else
+        store.noteEditTrackID = track.id
+        #endif
     }
 
     private var arrangementOverlay: some View {
@@ -930,12 +1184,8 @@ struct StudioDeck: View {
                 .allowsHitTesting(false)
             }
             cycleShade
-            Rectangle()
-                .fill(Color.coachAmber)
-                .frame(width: 2)
-                .frame(maxHeight: .infinity, alignment: .top)
-                .offset(x: min(max(0, laneWidth - 2), max(0, playheadX)))
-                .allowsHitTesting(false)
+            LivePlayheadLine(barWidth: barWidth, scrub: scrubBar, limit: laneWidth)
+                .shadow(color: Color(red: 0/255, green: 191/255, blue: 222/255).opacity(0.8), radius: 4)
         }
     }
 
@@ -981,14 +1231,14 @@ struct StudioDeck: View {
             .padding(24)
             .background(Color.coachCard)
             .navigationTitle("Song length")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { showBars = false }
                 }
             }
         }
-        .presentationDetents([.medium])
+        .coachPresentationDetents([.medium])
         .presentationDragIndicator(.visible)
         .onAppear {
             if store.songBars > 128 { store.setSongBars(128) }
@@ -1007,6 +1257,7 @@ struct StudioDeck: View {
 
     private var ruler: some View {
         VStack(alignment: .leading, spacing: 0) {
+            SongSectionLane(barWidth: barWidth, bars: store.songBars, originBar: 1)
             cycleRuler
             HStack(spacing: 0) {
                 ForEach(0..<max(1, store.songBars), id: \.self) { bar in
@@ -1015,15 +1266,41 @@ struct StudioDeck: View {
                         .lineLimit(1)
                         .foregroundStyle(bar % 4 == 0 ? .white : .white.opacity(0.4))
                         .padding(.leading, 2)
-                        .frame(width: barWidth, height: rowHeight - 16, alignment: .topLeading)
+                        .frame(width: barWidth, height: rowHeight - 32, alignment: .topLeading)
                 }
             }
             .frame(width: laneWidth, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(playheadDrag)
+            .overlay(alignment: .trailing) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.coachAmber)
+                    .frame(width: 12, height: rowHeight - 18)
+                    .padding(.trailing, 2)
+                    .help("Drag to add or remove bars")
+                    .highPriorityGesture(barLengthDrag)
+            }
         }
         .frame(width: laneWidth, height: rowHeight, alignment: .topLeading)
         .coordinateSpace(name: "cycleLane")
+        .animation(nil, value: store.songBars)
+    }
+
+    private var barLengthDrag: some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("arrangeViewport"))
+            .onChanged { value in
+                if barDragStart == nil {
+                    barDragStart = store.songBars
+                    store.remember()
+                }
+                let delta = Int((value.translation.width / max(barWidth, 1)).rounded())
+                store.setSongBars((barDragStart ?? store.songBars) + delta, recordUndo: false, adjustClips: false)
+            }
+            .onEnded { _ in
+                let origin = barDragStart ?? store.songBars
+                barDragStart = nil
+                store.finishSongBarsDrag(from: origin)
+            }
     }
 
     private var studioLassoLayer: some View {
@@ -1054,7 +1331,7 @@ struct StudioDeck: View {
                     height: abs(value.location.y - value.startLocation.y)
                 )
                 lassoBox = rect
-                let tracks = store.arrangementTracks
+                let tracks = timelineTracks
                 var ids = Set<String>()
                 for (index, track) in tracks.enumerated() {
                     let top = rowHeight + CGFloat(index) * (rowHeight + 1)
@@ -1074,7 +1351,7 @@ struct StudioDeck: View {
         let w = CGFloat(store.loopBars) * barWidth
         return ZStack(alignment: .topLeading) {
             Rectangle()
-                .fill((store.loopOn ? Color.coachSky : Color.white).opacity(store.loopOn ? 0.14 : 0.04))
+                .fill((store.loopOn ? Color(red: 242/255, green: 162/255, blue: 44/255) : Color.white).opacity(store.loopOn ? 0.22 : 0.04))
                 .frame(width: max(8, w))
                 .offset(x: x)
             Rectangle()
@@ -1149,10 +1426,6 @@ struct StudioDeck: View {
             .onEnded { _ in cycleCapture = nil }
     }
 
-    private var playheadX: CGFloat {
-        CGFloat(max(0, shownPlayhead - 1)) * barWidth
-    }
-
     private var playheadDrag: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -1193,73 +1466,91 @@ struct StudioDeck: View {
             }
     }
 
-    private var rowHeight: CGFloat { 52 }
+    /// Track and bar size stay inside the arrangement. The page around it does not move.
+    private var arrangementZoomControls: some View {
+        HStack(spacing: 4) {
+            zoomButton("minus") { trackZoom = max(0.7, trackZoom - 0.15) }
+            Text("Tracks")
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white.opacity(0.7))
+            zoomButton("plus") { trackZoom = min(2.6, trackZoom + 0.15) }
+            zoomButton("minus.magnifyingglass") { barZoom = max(minBarZoom, barZoom / 1.25) }
+            Text("Bars")
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white.opacity(0.7))
+            zoomButton("plus.magnifyingglass") { barZoom = min(maxBarZoom, barZoom * 1.25) }
+        }
+    }
+
+    private func zoomButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        PressClick(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+    }
+
+    private var rowHeight: CGFloat { 64 * trackZoom }
+    private var automationLaneHeight: CGFloat { 58 }
     private var laneLabelWidth: CGFloat { 318 }
 
+    private func trackStackHeight(_ track: DawTrack) -> CGFloat {
+        rowHeight + (track.showAutomation ? automationLaneHeight : 0)
+    }
+
+    private func laneCard(_ track: DawTrack) -> some View {
+        ArrangementTrackCardView(
+            track: track,
+            selected: store.selectedTrackId == track.id,
+            isRenaming: renamingID == track.id,
+            renameDraft: $renameDraft,
+            nameFocused: $laneNameFocused,
+            onCommitName: { finishRename(track.id) },
+            onStartRename: { beginLaneRename(track) }
+        )
+        .padding(.leading, track.parentId == nil ? 4 : 18)
+        .padding(.trailing, 4)
+        .frame(width: laneLabelWidth - 8, height: rowHeight, alignment: .leading)
+        .padding(.horizontal, 4)
+        .clipped()
+    }
+
+    private func beginLaneRename(_ track: DawTrack) {
+        if let id = renamingID, id != track.id { finishRename(id) }
+        store.pickTrack(track.id)
+        renameDraft = track.name
+        renamingID = track.id
+        laneNameFocused = true
+    }
+
     private func laneLabel(_ track: DawTrack) -> some View {
-        HStack(spacing: 6) {
-            if track.id == "trk-rmpad" {
-                Button { store.padLanesOpen.toggle() } label: {
-                    Image(systemName: store.padLanesOpen ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 16, height: 22)
+        VStack(spacing: 0) {
+            laneCard(track)
+            if track.showAutomation {
+                HStack(spacing: 6) {
+                    Image(systemName: store.automationKind.symbol)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.coachSky)
+                    Text(store.automationKind == .effect ? "\(store.automationKind.rawValue) · \(track.automationFX.rawValue)" : store.automationKind.rawValue)
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.72))
+                    Spacer(minLength: 0)
+                    TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
+                        Text(automationReadout(track))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(Color.coachSky)
+                    }
                 }
-                .buttonStyle(.plain)
-            }
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(track.color)
-                .frame(width: 3, height: 22)
-            VStack(alignment: .leading, spacing: 0) {
-                if renamingID == track.id {
-                    TextField("Name", text: $renameDraft)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .textFieldStyle(.plain)
-                        .submitLabel(.done)
-                        .lineLimit(1)
-                        .onSubmit { finishRename(track.id) }
-                } else {
-                    Text(track.name)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            store.pickTrack(track.id)
-                            renameDraft = track.name
-                            renamingID = track.id
-                        }
-                }
-                Text("\(track.num)  ·  \(store.tuneKey) \(store.tuneScale)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.42))
-                    .lineLimit(1)
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            StudioFader(db: track.faderDb, color: track.color, meter: store.stripMeters[track.id] ?? MeterState(), compact: true, horizontal: true) { value in
-                store.updateTrack(track.id) { $0.faderDb = value }
-            }
-            PanKnob(pan: track.pan, color: track.color, compact: true) { value in
-                store.updateTrack(track.id) { $0.pan = value }
-            }
-            mini("M", track.mute, .coachAmber) { store.updateTrack(track.id) { $0.mute.toggle() } }
-            mini("S", track.solo, .coachSky) { store.updateTrack(track.id) { $0.solo.toggle() } }
-            if track.id != "trk-master" {
-                mini("R", track.arm, .coachRose) { store.arm(track.id) }
-                Button { store.deleteTrack(track.id) } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 24, height: 24)
-                        .foregroundStyle(Color.coachRose)
-                }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 10)
+                .frame(width: laneLabelWidth, height: automationLaneHeight, alignment: .leading)
+                .background(Color.coachSky.opacity(0.08))
             }
         }
-        .padding(.leading, track.parentId == nil ? 8 : 22)
-        .padding(.trailing, 4)
-        .frame(width: laneLabelWidth, height: rowHeight, alignment: .leading)
-        .clipped()
-        .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.14) : Color.clear)
+        .frame(width: laneLabelWidth, height: trackStackHeight(track), alignment: .top)
+        .contentShape(Rectangle())
+        .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.14) : (store.selectedTrackId == track.id ? Color.white.opacity(0.06) : Color.clear))
         .overlay(alignment: .trailing) {
             if store.arrangeTool == .move, track.id != "trk-master" {
                 HStack(spacing: 2) {
@@ -1276,14 +1567,42 @@ struct StudioDeck: View {
                 .padding(.trailing, 4)
             }
         }
-        .onTapGesture { store.pickTrack(track.id) }
+        .onTapGesture(count: 2) { openTrackEditor(track) }
+        .onTapGesture {
+            store.selectedClipId = nil
+            store.pickTrack(track.id)
+        }
         .contextMenu {
             Button("Edit") { store.noteEditTrackID = track.id }
+            Button("Open Mini Editor") { openTrackEditor(track) }
             Button("Duplicate") { store.duplicateLoop(trackID: track.id) }
             Button(track.mute ? "Unmute" : "Mute") { store.toggleArrangementMute(track.id) }
-            if track.id != "trk-master" {
-                Button("Delete", role: .destructive) { store.deleteTrack(track.id) }
+            Button(track.showAutomation ? "Close Automation" : "Open Automation") { store.toggleTrackAutomation(track.id) }
+            Menu("Track Color") {
+                ForEach(["38BDF8", "FF375F", "F59E0B", "A855F7", "10B981", "F472B6", "FFFFFF", "94A3B8"], id: \.self) { hex in
+                    Button {
+                        store.setTrackColor(track.id, hex: hex)
+                    } label: {
+                        Label(hex, systemImage: track.hex == hex ? "checkmark.circle.fill" : "circle.fill")
+                    }
+                }
             }
+            if track.id != "trk-master" {
+                Button("Delete Track", role: .destructive) { store.deleteTrack(track.id) }
+            }
+        }
+    }
+
+    private func automationReadout(_ track: DawTrack) -> String {
+        let value = store.automationValue(trackID: track.id, kind: store.automationKind, at: store.playhead)
+        switch store.automationKind {
+        case .volume:
+            let db = track.faderDb + 20 * log10(max(0.0001, value))
+            return String(format: "%+.1f dB", db)
+        case .speed:
+            return String(format: "%.2fx", 0.5 + value)
+        case .effect:
+            return "\(Int(value * 100))%"
         }
     }
 
@@ -1364,130 +1683,123 @@ struct StudioDeck: View {
     }
 
     private func finishRename(_ id: String) {
-        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty {
-            store.updateTrack(id) { $0.name = name }
-        }
+        store.renameTrack(id, to: renameDraft)
         renamingID = nil
     }
 
     private func timelineLane(_ track: DawTrack) -> some View {
-        ZStack(alignment: .leading) {
-            if showGrid {
-                HStack(spacing: 0) {
-                    ForEach(0..<max(1, store.songBars), id: \.self) { bar in
-                        Rectangle()
-                            .fill(Color.white.opacity(bar % 4 == 0 ? 0.1 : 0.04))
-                            .frame(width: 1)
-                            .frame(width: barWidth, alignment: .leading)
+        VStack(spacing: 0) {
+            ZStack(alignment: .leading) {
+                if showGrid {
+                    HStack(spacing: 0) {
+                        ForEach(0..<max(1, store.songBars), id: \.self) { bar in
+                            Rectangle()
+                                .fill(Color.white.opacity(bar % 4 == 0 ? 0.1 : 0.04))
+                                .frame(width: 1)
+                                .frame(width: barWidth, alignment: .leading)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+                ForEach(track.clips) { clip in
+                    TimelineClip(
+                        clip: clip,
+                        color: track.color,
+                        barWidth: barWidth,
+                        rowHeight: rowHeight,
+                        fileURL: store.mediaURL(for: clip),
+                        selected: store.selectedClipId == clip.id,
+                        held: clipMenuID == clip.id,
+                        laneSpace: "lane-\(track.id)"
+                    ) {
+                        store.selectedTrackId = track.id
+                        store.selectedClipId = clip.id
+                        clipMenuID = clip.id
+                    } onMove: { start in
+                        store.moveClip(trackID: track.id, clipID: clip.id, startBar: start)
+                    } onHold: {
+                        store.selectedTrackId = track.id
+                        store.selectedClipId = clip.id
+                        clipMenuID = clip.id
+                    } onResize: { length in
+                        store.resizeClip(trackID: track.id, clipID: clip.id, lenBars: length)
+                    } onTrimStart: { bar in
+                        store.trimClipEdge(trackID: track.id, clipID: clip.id, edgeStart: bar)
+                    } onTrimEnd: { bar in
+                        store.trimClipEdge(trackID: track.id, clipID: clip.id, edgeEnd: bar)
+                    } onEditBegan: {
+                        store.beginArrangementEdit()
+                    } onEditEnded: {
+                        store.endArrangementEdit()
+                    } onSelectNote: { noteID in
+                        store.selectedTrackId = track.id
+                        store.selectedClipId = clip.id
+                        store.selectedNoteId = noteID
+                        clipMenuID = clip.id
+                    } onMoveNote: { noteID, start in
+                        store.moveNote(trackID: track.id, clipID: clip.id, noteID: noteID, startBar: start)
+                    } onFinishNote: {
+                        store.finishNoteEdit(trackID: track.id, clipID: clip.id)
                     }
                 }
-                .allowsHitTesting(false)
             }
-            ForEach(track.clips) { clip in
-                TimelineClip(
-                    clip: clip,
-                    color: track.color,
-                    barWidth: barWidth,
-                    rowHeight: rowHeight,
-                    fileURL: store.mediaURL(for: clip),
-                    selected: store.selectedClipId == clip.id,
-                    held: clipMenuID == clip.id,
-                    laneSpace: "lane-\(track.id)"
-                ) {
-                    store.selectedTrackId = track.id
-                    store.selectedClipId = clip.id
-                    clipMenuID = clip.id
-                } onMove: { start in
-                    store.moveClip(trackID: track.id, clipID: clip.id, startBar: start)
-                } onHold: {
-                    store.selectedTrackId = track.id
-                    store.selectedClipId = clip.id
-                    clipMenuID = clip.id
-                } onResize: { length in
-                    store.resizeClip(trackID: track.id, clipID: clip.id, lenBars: length)
-                } onTrimStart: { bar in
-                    store.trimClipEdge(trackID: track.id, clipID: clip.id, edgeStart: bar)
-                } onTrimEnd: { bar in
-                    store.trimClipEdge(trackID: track.id, clipID: clip.id, edgeEnd: bar)
-                } onEditBegan: {
-                    store.beginArrangementEdit()
-                } onEditEnded: {
-                    store.endArrangementEdit()
-                } onSelectNote: { noteID in
-                    store.selectedTrackId = track.id
-                    store.selectedClipId = clip.id
-                    store.selectedNoteId = noteID
-                    clipMenuID = clip.id
-                } onMoveNote: { noteID, start in
-                    store.moveNote(trackID: track.id, clipID: clip.id, noteID: noteID, startBar: start)
-                } onFinishNote: {
-                    store.finishNoteEdit(trackID: track.id, clipID: clip.id)
+            .frame(width: laneWidth, height: rowHeight, alignment: .leading)
+            .clipped()
+            .contentShape(Rectangle())
+            .coordinateSpace(name: "lane-\(track.id)")
+            .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.1) : (store.selectedTrackId == track.id ? Color.white.opacity(0.08) : Color.clear))
+            .onTapGesture(count: 2) { openTrackEditor(track) }
+            .onTapGesture { store.pickTrack(track.id) }
+            .contextMenu {
+                Button("Edit") { store.noteEditTrackID = track.id }
+                Button("Open Mini Editor") { openTrackEditor(track) }
+                Menu("Track Color") {
+                    ForEach(["38BDF8", "FF375F", "F59E0B", "A855F7", "10B981", "F472B6", "FFFFFF", "94A3B8"], id: \.self) { hex in
+                        Button { store.setTrackColor(track.id, hex: hex) } label: {
+                            Label(hex, systemImage: track.hex == hex ? "checkmark.circle.fill" : "circle.fill")
+                        }
+                    }
+                }
+                if track.id != "trk-master" {
+                    Button("Delete Track", role: .destructive) { store.deleteTrack(track.id) }
                 }
             }
+            if track.showAutomation {
+                ArrangeAutomationLane(
+                    track: track,
+                    kind: store.automationKind,
+                    barWidth: barWidth,
+                    songBars: store.songBars,
+                    baseline: store.automationBaseline(for: store.automationKind),
+                    height: automationLaneHeight
+                )
+            }
         }
-        .frame(width: laneWidth, height: rowHeight, alignment: .leading)
-        .clipped()
-        .contentShape(Rectangle())
-        .coordinateSpace(name: "lane-\(track.id)")
-        .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.1) : (store.selectedTrackId == track.id ? Color.white.opacity(0.08) : Color.clear))
-        .onTapGesture { store.pickTrack(track.id) }
+        .frame(width: laneWidth, height: trackStackHeight(track), alignment: .top)
     }
 
     private var mixer: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(store.tracks) { track in
-                    VStack(spacing: 10) {
-                        Text(track.name)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(track.color)
-                            .lineLimit(1)
-                        Text(track.stereo ? "Stereo" : "Mono")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.4))
-                        PanKnob(pan: track.pan, color: track.color) { value in
-                            store.updateTrack(track.id) { $0.pan = value }
-                        }
-                        HStack(spacing: 6) {
-                            mini("M", track.mute, .coachAmber) { store.updateTrack(track.id) { $0.mute.toggle() } }
-                            if track.id != "trk-master" {
-                                mini("R", track.arm, .coachRose) { store.arm(track.id) }
-                            }
-                            mini("S", track.solo, .coachSky) { store.updateTrack(track.id) { $0.solo.toggle() } }
-                        }
-                        StudioFader(db: track.faderDb, color: track.color, meter: store.stripMeters[track.id] ?? MeterState()) { value in
-                            store.updateTrack(track.id) { $0.faderDb = value }
-                        }
-                    }
-                    .padding(12)
-                    .frame(width: 156)
-                    .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay(alignment: .top) {
-                        Capsule()
-                            .fill(track.color)
-                            .frame(width: 36, height: 4)
-                            .padding(.top, 8)
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(store.selectedTrackId == track.id ? track.color.opacity(0.9) : Color.white.opacity(0.06), lineWidth: store.selectedTrackId == track.id ? 1.5 : 1)
-                    )
-                    .onTapGesture { store.selectedTrackId = track.id }
-                    .contextMenu {
-                        if track.id != "trk-master" {
-                            Button("Delete track", role: .destructive) { store.deleteTrack(track.id) }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .background(Color.coachCard)
+        RMCMixerConsoleView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(red: 13/255, green: 17/255, blue: 26/255))
+    }
+
+    private var liveVocals: [DawTrack] {
+        store.tracks.filter { $0.kind == .vocal && $0.id != "trk-master" && $0.id != "trk-rmpad" }
     }
 
     private var tuner: some View {
+        TimelineView(.periodic(from: .now, by: 1.0 / 12.0)) { _ in
+            tunerBody
+        }
+        .onAppear {
+            if liveVocals.contains(where: { $0.id == store.selectedTrackId }) {
+                store.applyTune(to: store.selectedTrackId)
+            }
+        }
+    }
+
+    private var tunerBody: some View {
         @Bindable var store = store
         let target = store.meter.hz > 55
             ? PitchMath.corrected(hz: store.meter.hz, root: store.tuneKey, scale: store.tuneScale, retuneMs: store.retuneMs, formant: store.formant)
@@ -1496,26 +1808,33 @@ struct StudioDeck: View {
             Text("TRACKS")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.45))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.tracks.filter { $0.id != "trk-master" }) { track in
-                        Button {
-                            store.applyTune(to: track.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(track.name)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .lineLimit(1)
-                                Text(track.kind == .vocal ? (track.tuned ? "Autotune" : "Vocal") : "Instrument")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(track.tuned ? Color.coachRose : .white.opacity(0.45))
+            if liveVocals.isEmpty {
+                Text("No live vocal tracks")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(liveVocals) { track in
+                            Button {
+                                store.pickTrack(track.id)
+                                store.applyTune(to: track.id)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
+                                    Text(track.tuned ? "Autotune" : "Vocal")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(track.tuned ? Color.coachRose : .white.opacity(0.45))
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(store.selectedTrackId == track.id ? Color.coachRose.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(store.selectedTrackId == track.id ? Color.coachRose.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(track.tuned ? Color.coachRose.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(track.tuned ? Color.coachRose.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -1554,39 +1873,7 @@ struct StudioDeck: View {
                 Button("Swift") { store.showXcode = true }
                     .buttonStyle(ChipStyle(on: false, tint: .coachSky))
             }
-            if store.pitchMode == .auv3 {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(CoachCatalog.auv3) { plug in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(plug.name).font(.caption.weight(.heavy)).lineLimit(1)
-                                Spacer()
-                                Text(plug.code).font(.system(size: 8, design: .monospaced)).foregroundStyle(.white.opacity(0.4))
-                            }
-                            Text(plug.dev).font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-                            if store.installed.contains(plug.id) {
-                                HStack {
-                                    Button(store.loadedPlug == plug.id ? "ACTIVE" : "LOAD") {
-                                        store.loadedPlug = plug.id
-                                        store.tuneOn = true
-                                        store.retuneMs = plug.name.contains("Melodic") ? 40 : 0
-                                    }
-                                        .buttonStyle(ChipStyle(on: store.loadedPlug == plug.id, tint: .coachMint))
-                                    if store.loadedPlug == plug.id {
-                                        Button("UI") { store.showTuner = true }
-                                            .buttonStyle(ChipStyle(on: true, tint: .coachRose))
-                                    }
-                                }
-                            } else {
-                                Button("Install") { store.install(plug) }
-                                    .buttonStyle(ChipStyle(on: false, tint: .coachSky))
-                            }
-                        }
-                        .padding(8)
-                        .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-            } else {
+            if liveVocals.isEmpty == false {
                 HardwareCard(stroke: .coachSky.opacity(0.4)) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(store.meter.hz > 55 ? String(format: "IN  %.1f Hz", store.meter.hz) : "IN  —")
@@ -1667,13 +1954,6 @@ struct StudioDeck: View {
                 Text(store.takes.first.map { "Last take \($0.overall)/100" } ?? "No take yet")
                     .font(.caption.weight(.heavy))
                 Spacer()
-                Button("Sync 90-day") {
-                    if let page = CoachCatalog.pages.first(where: { $0.subKey == "audio1" }) {
-                        store.syncSeasonTake(page)
-                        store.open(.season)
-                    }
-                }
-                .buttonStyle(ChipStyle(on: true, tint: .coachAmber))
             }
             HStack {
                 Text("SPLITS")
@@ -1942,6 +2222,321 @@ struct ChipStyle: ButtonStyle {
     }
 }
 
+private func rmxDragProvider(for url: URL) -> NSItemProvider {
+    let provider = NSItemProvider()
+    provider.suggestedName = url.deletingPathExtension().lastPathComponent
+    provider.registerObject(url as NSURL, visibility: .all)
+    let type = UTType(filenameExtension: url.pathExtension)?.identifier ?? UTType.audio.identifier
+    provider.registerFileRepresentation(forTypeIdentifier: type, fileOptions: [], visibility: .all) { completion in
+        completion(url, true, nil)
+        return nil
+    }
+    return provider
+}
+
+private struct RMXSoundPack: Identifiable {
+    var id: String
+    var name: String
+    var detail: String
+    var price: String
+    var samples: [PadSample]
+}
+
+/// Right-side sound bank. RMPad one-shots, the user's uploads, and packs that land in the bank.
+struct RMXSoundsPanel: View {
+    @Environment(CoachStore.self) private var store
+    var onClose: () -> Void
+    @State private var tab = "RMPad"
+    @State private var importLoops = false
+    @State private var importPads = false
+    private let tabs = ["RMPad", "Your Bank", "Packs"]
+    private var previewSlot: Int { min(max(store.selectedPad, 0), max(store.padChannels.count - 1, 0)) }
+    private let packs: [RMXSoundPack] = [
+        RMXSoundPack(id: "drums", name: "RMX Drum Kit", detail: "Kicks, snares, claps, and hats.", price: "$12", samples: PadBank.kick.samples + PadBank.snare.samples + PadBank.clap.samples + PadBank.hat.samples),
+        RMXSoundPack(id: "808", name: "808 & Bass Kit", detail: "808 basses and low drums for the arrangement.", price: "$15", samples: PadBank.bass.samples),
+        RMXSoundPack(id: "perc", name: "Percussion & Metal", detail: "Rims, crashes, and open hats.", price: "$9", samples: PadBank.rim.samples + PadBank.crash.samples + PadBank.openHat.samples),
+        RMXSoundPack(id: "library", name: "Open Library Loops", detail: "CC0 one-shots and percussion you can drop on a track.", price: "$0", samples: PadBank.openLibrary.samples)
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("RMXSounds")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                Spacer()
+                HardwareClick(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 28, height: 28)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            HStack(spacing: 6) {
+                ForEach(tabs, id: \.self) { name in
+                    HardwareClick { tab = name } label: {
+                        Text(name)
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(tab == name ? Color.black : Color.white.opacity(0.8))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(tab == name ? Color.coachAmber : Color.white.opacity(0.08), in: Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            Group {
+                switch tab {
+                case "Your Bank": userBank
+                case "Packs": packList
+                default: padList
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color.coachCard)
+        .fileImporter(isPresented: $importLoops, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                store.importUserPadSounds(urls, kind: "loop")
+            }
+        }
+        .fileImporter(isPresented: $importPads, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                store.importUserPadSounds(urls, kind: "pad")
+            }
+        }
+    }
+
+    private var padList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Text("Built-in RMPad sounds. Drag one onto the arrangement, or tap to preview.")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+                ForEach(PadBank.allCases.filter { $0 != .user && $0.samples.isEmpty == false }) { bank in
+                    Text(bank.rawValue)
+                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(Color.coachAmber)
+                    ForEach(bank.samples) { sample in
+                        soundRow(name: sample.name, fileName: sample.storedName, caption: "Drag to arrangement") {
+                            store.previewPad(slot: previewSlot, fileName: sample.storedName)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private var userBank: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HardwareClick {
+                    #if os(macOS)
+                    AudioFilePicker.open { store.importUserPadSounds($0, kind: "loop") }
+                    #else
+                    importLoops = true
+                    #endif
+                } label: {
+                    uploadChip("Upload Loop")
+                }
+                HardwareClick {
+                    #if os(macOS)
+                    AudioFilePicker.open { store.importUserPadSounds($0, kind: "pad") }
+                    #else
+                    importPads = true
+                    #endif
+                } label: {
+                    uploadChip("Upload RMPad")
+                }
+            }
+            Text("Loops stay in this bank and drag onto the arrangement. RMPad uploads also show on the RMPad sound page.")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.55))
+            if store.userPadSounds.isEmpty {
+                Text("Your sound bank is empty.")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(store.userPadSounds) { sound in
+                            soundRow(name: sound.name, fileName: sound.fileName, caption: sound.kind == "loop" ? "Loop · drag to arrangement" : "RMPad sound") {
+                                store.previewPad(slot: previewSlot, fileName: sound.fileName)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+    }
+
+    private var packList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 10) {
+                Text("Buy a pack to download its samples and loops into your sound bank. Then drag them onto the arrangement.")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.55))
+                ForEach(packs) { pack in
+                    let owned = pack.samples.allSatisfy { sample in
+                        store.userPadSounds.contains { $0.fileName == sample.storedName }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(pack.name)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                            Spacer()
+                            Text(pack.price)
+                                .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(Color.coachAmber)
+                        }
+                        Text(pack.detail)
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text("\(pack.samples.count) sounds")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.4))
+                        HardwareClick {
+                            store.installSoundPack(name: pack.name, samples: pack.samples)
+                            tab = "Your Bank"
+                        } label: {
+                            Text(owned ? "In your bank" : "Buy & Download")
+                                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(owned ? Color.white.opacity(0.7) : Color.coachAmber, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func uploadChip(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .heavy, design: .rounded))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.coachAmber, in: Capsule())
+    }
+
+    private func soundRow(name: String, fileName: String, caption: String, preview: @escaping () -> Void) -> some View {
+        let url = store.resolvedPadURL(fileName)
+        return HStack(spacing: 8) {
+            HardwareClick(action: preview) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                    Text(caption)
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            if url != nil {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.35))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onDrag {
+            guard let url else { return NSItemProvider() }
+            return rmxDragProvider(for: url)
+        }
+    }
+}
+
+/// Same library as the RMPad user bank. Add copies the file in, then places it on a new arrangement track.
+struct ArrangementSoundBank: View {
+    @Environment(CoachStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var importing = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Tap a sound to put it on its own arrangement track.")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+                HardwareClick {
+                    #if os(macOS)
+                    AudioFilePicker.open { urls in
+                        let copies = store.importUserPadSounds(urls)
+                        store.importArrangementFiles(copies)
+                        if copies.isEmpty == false { dismiss() }
+                    }
+                    #else
+                    importing = true
+                    #endif
+                } label: {
+                    Label("Add from Files", systemImage: "plus")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .foregroundStyle(.black)
+                        .background(Color.coachAmber, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                if store.userPadSounds.isEmpty {
+                    Text("No sounds yet. Add wav, mp3, aiff, or m4a.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.55))
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(store.userPadSounds) { sound in
+                                Button {
+                                    store.placeBankSoundOnArrangement(sound)
+                                    dismiss()
+                                } label: {
+                                    Text(sound.name)
+                                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(12)
+                                        .foregroundStyle(.white)
+                                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .background(Color.coachBG)
+            .navigationTitle("Upload")
+            .coachInlineNavTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                let copies = store.importUserPadSounds(urls)
+                store.importArrangementFiles(copies)
+                if copies.isEmpty == false { dismiss() }
+            }
+        }
+    }
+}
+
 private struct StudioToggle: View {
     var system: String
     var title: String
@@ -1950,7 +2545,36 @@ private struct StudioToggle: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        PressClick(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: system)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .frame(width: 54, height: 42)
+            .foregroundStyle(on ? tint : Color.white.opacity(0.78))
+            .background(tint.opacity(downTint), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private var downTint: Double { on ? 0.18 : 0.06 }
+}
+
+/// Click runs primary; hold/long-press opens the menu (separate window options on Mac).
+private struct StudioMenuToggle<MenuContent: View>: View {
+    var system: String
+    var title: String
+    var on: Bool
+    var tint: Color
+    var primary: () -> Void
+    @ViewBuilder var menu: () -> MenuContent
+
+    var body: some View {
+        Menu {
+            menu()
+        } label: {
             VStack(spacing: 2) {
                 Image(systemName: system)
                     .font(.system(size: 15, weight: .semibold))
@@ -1961,8 +2585,303 @@ private struct StudioToggle: View {
             .frame(width: 54, height: 42)
             .foregroundStyle(on ? tint : Color.white.opacity(0.78))
             .background(on ? tint.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } primaryAction: {
+            primary()
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
+    }
+}
+
+private struct MixerChannelStrip: View {
+    var track: DawTrack
+    var meter: MeterState
+    var selected: Bool
+    var height: CGFloat
+    var onSelect: () -> Void
+    var onFader: (Double) -> Void
+    var onPan: (Double) -> Void
+    var onMute: () -> Void
+    var onSolo: () -> Void
+    var onArm: () -> Void
+    var onNotes: (String) -> Void
+    var onAddInsert: (String) -> Void
+    var onRemoveInsert: (String) -> Void
+    var onEditInserts: () -> Void
+    var onToggleAutotune: () -> Void
+    var onEditAutotune: () -> Void
+    var onDelete: () -> Void
+
+    @State private var notesDraft = ""
+
+    private var signalLive: Bool {
+        max(meter.left, meter.right) > -42
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(signalLive ? Color.red : Color.red.opacity(0.18))
+                    .frame(width: 10, height: 10)
+                    .shadow(color: signalLive ? .red.opacity(0.9) : .clear, radius: signalLive ? 6 : 0)
+                    .opacity(signalLive ? 1 : 0.55)
+                Text(track.name)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(track.color)
+                    .lineLimit(1)
+            }
+            Text(track.stereo ? "Stereo" : "Mono")
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.4))
+
+            PanKnob(pan: track.pan, color: track.color, compact: true) { onPan($0) }
+
+            HStack(spacing: 4) {
+                stripBtn("M", track.mute, .coachAmber, onMute)
+                if track.id != "trk-master" {
+                    stripBtn("R", track.arm, .coachRose, onArm)
+                }
+                stripBtn("S", track.solo, .coachSky, onSolo)
+            }
+
+            // Mid FX insert rack
+            VStack(spacing: 4) {
+                HStack {
+                    Text("FX")
+                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                    Button("Edit", action: onEditInserts)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color.coachSky)
+                        .buttonStyle(.plain)
+                }
+                VStack(spacing: 3) {
+                    ForEach(0..<4, id: \.self) { slot in
+                        let name = track.insertFX.indices.contains(slot) ? track.insertFX[slot] : nil
+                        Menu {
+                            ForEach(AutomationEffect.allCases) { effect in
+                                Button(effect.rawValue) { onAddInsert(effect.rawValue) }
+                            }
+                            if let name {
+                                Divider()
+                                Button("Remove \(name)", role: .destructive) { onRemoveInsert(name) }
+                            }
+                        } label: {
+                            Text(name ?? "+ Add FX / VST")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(name == nil ? .white.opacity(0.35) : .white.opacity(0.9))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(Color.black, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                                )
+                        }
+                    }
+                }
+            }
+            .padding(6)
+            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            if track.kind == .vocal {
+                HStack(spacing: 4) {
+                    Button(action: onToggleAutotune) {
+                        Text("Auto-Tune")
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundStyle(track.tuned ? .black : .white.opacity(0.35))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(track.tuned ? Color.coachRose : Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(track.tuned ? 1 : 0.55)
+                    Button("Edit", action: onEditAutotune)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(track.tuned ? Color.coachRose : .white.opacity(0.28))
+                        .buttonStyle(.plain)
+                        .disabled(track.tuned == false)
+                }
+            }
+
+            StudioFader(db: track.faderDb, color: track.color, meter: meter) { onFader($0) }
+                .frame(maxHeight: .infinity)
+
+            // Notes at bottom of strip
+            VStack(alignment: .leading, spacing: 2) {
+                Text("NOTES")
+                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.4))
+                TextField("Add note…", text: $notesDraft, axis: .vertical)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .lineLimit(2...3)
+                    .textFieldStyle(.plain)
+                    .padding(6)
+                    .frame(minHeight: 44, maxHeight: 56, alignment: .topLeading)
+                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .onChange(of: notesDraft) { _, value in onNotes(value) }
+            }
+        }
+        .padding(8)
+        .frame(width: 148, height: height, alignment: .top)
+        .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .top) {
+            Capsule()
+                .fill(track.color)
+                .frame(width: 40, height: 4)
+                .padding(.top, 6)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(selected ? track.color.opacity(0.95) : Color.white.opacity(0.06), lineWidth: selected ? 1.5 : 1)
+        )
+        .onTapGesture(perform: onSelect)
+        .onAppear { notesDraft = track.mixerNotes }
+        .onChange(of: track.mixerNotes) { _, value in
+            if notesDraft != value { notesDraft = value }
+        }
+        .contextMenu {
+            if track.id != "trk-master" {
+                Button("Delete track", role: .destructive, action: onDelete)
+            }
+        }
+    }
+
+    private func stripBtn(_ title: String, _ on: Bool, _ tint: Color, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .frame(width: 26, height: 26)
+                .foregroundStyle(on ? .black : .white.opacity(0.75))
+                .background(on ? tint : Color.white.opacity(0.08), in: Circle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct AutotuneEditSheet: View {
+    @Environment(CoachStore.self) private var store
+    var trackID: String
+    var onDone: () -> Void
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            Form {
+                Section("Key / Scale") {
+                    Picker("Key", selection: $store.tuneKey) {
+                        ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
+                    }
+                    Picker("Scale", selection: $store.tuneScale) {
+                        ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
+                    }
+                }
+                Section("Parameters") {
+                    HStack {
+                        Text("Strength")
+                        Slider(value: $store.tuneStrength, in: 0...100)
+                        Text("\(Int(store.tuneStrength))")
+                            .monospacedDigit()
+                            .frame(width: 36)
+                    }
+                    HStack {
+                        Text("Retune ms")
+                        Slider(
+                            value: Binding(
+                                get: { Double(store.retuneMs) },
+                                set: { store.retuneMs = Int($0.rounded()) }
+                            ),
+                            in: 0...200
+                        )
+                        Text("\(store.retuneMs)")
+                            .monospacedDigit()
+                            .frame(width: 36)
+                    }
+                    HStack {
+                        Text("Formant")
+                        Slider(
+                            value: Binding(
+                                get: { Double(store.formant) },
+                                set: { store.formant = Int($0.rounded()) }
+                            ),
+                            in: -6...6,
+                            step: 1
+                        )
+                        Text("\(store.formant)")
+                            .monospacedDigit()
+                            .frame(width: 28)
+                    }
+                    Toggle("Autotune Engine", isOn: $store.tuneOn)
+                }
+            }
+            .navigationTitle("Auto-Tune")
+            .coachInlineNavTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        if store.tracks.first(where: { $0.id == trackID })?.tuned != true {
+                            store.toggleVocalTune(trackID)
+                        }
+                        store.tuneOn = true
+                        onDone()
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: onDone)
+                }
+            }
+        }
+        .coachPresentationDetents([.medium, .large])
+    }
+}
+
+private struct MixerInsertSheet: View {
+    @Environment(CoachStore.self) private var store
+    var trackID: String
+    var onDone: () -> Void
+
+    private var track: DawTrack? { store.tracks.first { $0.id == trackID } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Inserts on \(track?.name ?? "Track")") {
+                    if let inserts = track?.insertFX, inserts.isEmpty == false {
+                        ForEach(inserts, id: \.self) { name in
+                            HStack {
+                                Text(name)
+                                Spacer()
+                                Button("Remove", role: .destructive) {
+                                    store.removeMixerInsert(trackID: trackID, name: name)
+                                }
+                            }
+                        }
+                    } else {
+                        Text("No inserts yet — add EQ, Comp, Reverb, Delay…")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Add FX / Plugin Slot") {
+                    ForEach(AutomationEffect.allCases) { effect in
+                        Button {
+                            store.addMixerInsert(trackID: trackID, name: effect.rawValue)
+                        } label: {
+                            Label(effect.rawValue, systemImage: "waveform")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Channel FX")
+            .coachInlineNavTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", action: onDone)
+                }
+            }
+        }
+        .coachPresentationDetents([.medium, .large])
     }
 }
 
@@ -1994,17 +2913,124 @@ struct MetroSheet: View {
                 }
             }
             .navigationTitle("Metronome")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done", action: onDone)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .coachPresentationDetents([.medium, .large])
     }
 }
 
+struct ArrangeAutomationLane: View {
+    @Environment(CoachStore.self) private var store
+    var track: DawTrack
+    var kind: AutomationKind
+    var barWidth: CGFloat
+    var songBars: Int
+    var baseline: Double
+    var height: CGFloat
+    @State private var activePointID: String?
+
+    private var width: CGFloat { CGFloat(max(1, songBars)) * barWidth }
+    private var points: [TrackAutomationPoint] { track.automationPoints(for: kind) }
+    private var tint: Color {
+        switch kind {
+        case .volume: return .coachSky
+        case .speed: return .coachAmber
+        case .effect: return Color(hex: "A855F7")
+        }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let laneHeight = max(1, proxy.size.height)
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(Color.black.opacity(0.28))
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: laneHeight * 0.5))
+                    path.addLine(to: CGPoint(x: width, y: laneHeight * 0.5))
+                }
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                Canvas { context, size in
+                    let ordered = points.sorted { $0.bar < $1.bar }
+                    var line = Path()
+                    if ordered.isEmpty {
+                        let y = CGFloat(1 - baseline) * size.height
+                        line.move(to: CGPoint(x: 0, y: y))
+                        line.addLine(to: CGPoint(x: size.width, y: y))
+                    } else {
+                        let first = ordered[0]
+                        line.move(to: CGPoint(x: 0, y: CGFloat(1 - first.value) * size.height))
+                        line.addLine(to: CGPoint(x: x(for: first.bar), y: CGFloat(1 - first.value) * size.height))
+                        for point in ordered.dropFirst() {
+                            line.addLine(to: CGPoint(x: x(for: point.bar), y: CGFloat(1 - point.value) * size.height))
+                        }
+                        if let last = ordered.last {
+                            line.addLine(to: CGPoint(x: size.width, y: CGFloat(1 - last.value) * size.height))
+                        }
+                    }
+                    context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    for point in ordered {
+                        let center = CGPoint(x: x(for: point.bar), y: CGFloat(1 - point.value) * size.height)
+                        let dot = Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
+                        context.fill(dot, with: .color(Color.coachBG))
+                        context.stroke(dot, with: .color(tint), lineWidth: 2)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .frame(width: width, height: laneHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let bar = 1 + Double(value.location.x / max(barWidth, 1))
+                        let amount = min(1, max(0, 1 - Double(value.location.y / max(laneHeight, 1))))
+                        if let activePointID {
+                            store.moveAutomationPoint(trackID: track.id, kind: kind, pointID: activePointID, bar: bar, value: amount)
+                        } else if let nearest = points.min(by: { abs($0.bar - bar) < abs($1.bar - bar) }),
+                                  abs(nearest.bar - bar) < 0.35 {
+                            activePointID = nearest.id
+                            store.beginArrangementEdit()
+                            store.moveAutomationPoint(trackID: track.id, kind: kind, pointID: nearest.id, bar: bar, value: amount)
+                        } else {
+                            let point = TrackAutomationPoint(bar: bar, value: amount)
+                            activePointID = point.id
+                            store.beginArrangementEdit()
+                            store.upsertAutomationPoint(trackID: track.id, kind: kind, bar: bar, value: amount, pointID: point.id)
+                        }
+                    }
+                    .onEnded { _ in
+                        activePointID = nil
+                        store.endArrangementEdit()
+                    }
+            )
+            .onLongPressGesture {
+                if let nearest = points.min(by: { abs($0.bar - store.playhead) < abs($1.bar - store.playhead) }) {
+                    store.removeAutomationPoint(trackID: track.id, kind: kind, pointID: nearest.id)
+                }
+            }
+        }
+        .frame(width: width, height: height)
+        .overlay(alignment: .topLeading) {
+            Text(kind == .effect ? track.automationFX.rawValue.uppercased() : kind.rawValue.uppercased())
+                .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                .foregroundStyle(tint.opacity(0.85))
+                .padding(.leading, 6)
+                .padding(.top, 4)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func x(for bar: Double) -> CGFloat {
+        CGFloat(max(0, bar - 1)) * barWidth
+    }
+}
+
+/// One arrangement-settings symbol that opens Tools / Automation / Grid · Quantize / Edit / Audio.
 struct ArrangeMenus: View {
     @Environment(CoachStore.self) private var store
     var gridOn: Bool
@@ -2013,16 +3039,63 @@ struct ArrangeMenus: View {
     var body: some View {
         HStack(spacing: 6) {
             Menu {
-                toolButton(.arrow, "Arrow", "cursorarrow")
-                toolButton(.lasso, "Lasso", "lasso")
-                toolButton(.move, "Track Move", "arrow.up.arrow.down")
+                Section("Tools") {
+                    toolButton(.arrow, "Arrow", "cursorarrow")
+                    toolButton(.lasso, "Lasso", "lasso")
+                    toolButton(.move, "Track Move", "arrow.up.arrow.down")
+                }
+                Section("Automation") {
+                    ForEach(AutomationKind.allCases) { kind in
+                        Button(mark(store.automationKind == kind, kind.rawValue)) {
+                            store.setAutomationKind(kind)
+                            let id = store.arrangeSelection.first ?? store.selectedTrackId
+                            if store.tracks.first(where: { $0.id == id })?.showAutomation != true {
+                                store.toggleTrackAutomation(id)
+                            }
+                        }
+                    }
+                    if store.automationKind == .effect {
+                        ForEach(AutomationEffect.allCases) { effect in
+                            Button(mark(store.tracks.first(where: { $0.id == store.selectedTrackId })?.automationFX == effect, "FX · \(effect.rawValue)")) {
+                                store.setAutomationEffect(effect)
+                            }
+                        }
+                    }
+                }
+                Section("Grid & Quantize") {
+                    Button(gridOn ? "Hide Grid" : "Show Grid", action: toggleGrid)
+                    ForEach([1, 2, 4, 8, 16, 32], id: \.self) { division in
+                        Button(mark(store.quantizeDivision == division, "1/\(division)")) {
+                            store.quantizeArrangement(division: division)
+                        }
+                    }
+                    Button(mark(store.quantizeDivision == nil, "Quantize Off")) {
+                        store.quantizeDivision = nil
+                    }
+                }
+                Section("Edit") {
+                    Button {
+                        store.undo()
+                    } label: {
+                        Label(store.canUndo ? "Undo" : "Undo (empty)", systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(store.canUndo == false)
+                }
+                Section("Audio Output") {
+                    Button("Refresh Devices") { store.refreshPlaybackDevices() }
+                    ForEach(store.playbackDevices) { device in
+                        Button(mark(store.playbackDeviceID == device.id || (device.id == 0 && store.playbackDeviceID == 0), "\(device.kind) · \(device.name)")) {
+                            store.setPlaybackOutput(device.id)
+                        }
+                    }
+                }
             } label: {
-                Label("Tools", systemImage: store.arrangeTool.symbol)
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.coachAmber)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.coachAmber.opacity(0.16), in: Capsule())
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 32, height: 26)
+                    .background(Color.coachAmber, in: Capsule())
+                    .accessibilityLabel("Arrangement Settings")
             }
             if store.arrangeTool == .move {
                 Button { store.shiftSelectedTracks(up: true) } label: {
@@ -2042,31 +3115,7 @@ struct ArrangeMenus: View {
                 }
                 .buttonStyle(.plain)
             }
-            Menu {
-                Button(gridOn ? "Hide Grid" : "Show Grid", action: toggleGrid)
-                Divider()
-                ForEach([1, 2, 4, 8, 16, 32], id: \.self) { division in
-                    Button(mark(store.quantizeDivision == division, "1/\(division)")) {
-                        store.quantizeArrangement(division: division)
-                    }
-                }
-                Button(mark(store.quantizeDivision == nil, "Off")) {
-                    store.quantizeDivision = nil
-                }
-            } label: {
-                Text(gridOn ? "Grid \(quantizeLabel)" : quantizeLabel)
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.1), in: Capsule())
-            }
         }
-    }
-
-    private var quantizeLabel: String {
-        guard let division = store.quantizeDivision else { return "OFF" }
-        return "1/\(division)"
     }
 
     private func mark(_ on: Bool, _ title: String) -> String {
@@ -2082,6 +3131,95 @@ struct ArrangeMenus: View {
     }
 }
 
+/// Shared LED: bar · beat timing, BPM, clock, and song title.
+struct TransportLEDStrip: View {
+    @Environment(CoachStore.self) private var store
+    var accent: Color = .coachAmber
+    var showTitle: Bool = true
+    var showsBars: Bool = false
+    var onBars: (() -> Void)? = nil
+
+    var body: some View {
+        // 4 Hz clock paint — avoids thrashing the pad page on every playhead tick.
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            HStack(spacing: 10) {
+                ledCell("BAR", CoachFormat.barClock(store.playhead, bars: store.songBars), accent)
+                ledCell("TIME", CoachFormat.timeClock(store.playhead, bpm: store.bpm), Color.coachMint)
+                HStack(spacing: 4) {
+                    Button { store.nudgeTempo(-1) } label: {
+                        Image(systemName: "minus").font(.system(size: 10, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    VStack(spacing: 0) {
+                        Text("\(store.bpm)")
+                            .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                        Text("BPM")
+                            .font(.system(size: 7, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .frame(minWidth: 34)
+                    Button { store.nudgeTempo(1) } label: {
+                        Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                if showsBars {
+                    Button {
+                        onBars?()
+                    } label: {
+                        VStack(spacing: 0) {
+                            Text("\(store.songBars)")
+                                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                            Text("BARS")
+                                .font(.system(size: 7, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Color.coachAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .foregroundStyle(Color.coachAmber)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Change how many bars the arrangement uses, from 4 to 128.")
+                }
+                if showTitle {
+                    Spacer(minLength: 4)
+                    Text(store.displaySongTitle)
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.35), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.black.opacity(0.55))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
+            )
+        }
+    }
+
+    private func ledCell(_ label: String, _ value: String, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .font(.system(size: 7, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint.opacity(0.55))
+            Text(value)
+                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+        }
+    }
+}
+
 struct TransportGlyph: View {
     var system: String
     var tint: Color = .white
@@ -2089,14 +3227,13 @@ struct TransportGlyph: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        HardwareClick(action: action) {
             Image(systemName: system)
                 .font(.system(size: prominent ? 18 : 14, weight: .semibold))
                 .frame(width: 36, height: 36)
                 .foregroundStyle(prominent ? Color.black : tint)
                 .background(prominent ? Color.white : Color.white.opacity(0.1), in: Circle())
         }
-        .buttonStyle(.plain)
     }
 }
 struct RollGeometry {
@@ -2290,11 +3427,7 @@ struct ArrangeRollGrid: View {
                         .allowsHitTesting(false)
                 }
                 if showsPlayhead {
-                    Rectangle()
-                        .fill(Color.coachAmber)
-                        .frame(width: 2, height: map.gridHeight)
-                        .offset(x: CGFloat(max(0, store.playhead - 1)) * barWidth)
-                        .allowsHitTesting(false)
+                    LivePlayheadLine(barWidth: barWidth, color: .coachAmber, height: map.gridHeight)
                 }
             }
             .frame(height: map.gridHeight, alignment: .top)
@@ -2473,5 +3606,55 @@ private struct LaneHit: View {
         let usable = max(8, height - 16)
         let t = 1 - min(1, max(0, (y - 4) / usable))
         return min(96, max(24, Int((36 + t * 48).rounded())))
+    }
+}
+
+/// Colored section labels sitting on the arrangement bar ruler.
+struct SongSectionLane: View {
+    var barWidth: CGFloat
+    var bars: Int
+    /// First visible bar number. Studio's ruler starts at 0; the pad ruler starts at 1.
+    var originBar: Int = 1
+    @Environment(CoachStore.self) private var store
+    private let palette = ["F59E0B", "38BDF8", "FF375F", "A855F7", "10B981", "F472B6", "22D3EE", "FACC15"]
+    private let names = ["Intro", "Verse", "Hook", "Bridge", "Drop", "Outro"]
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(store.songSections) { mark in
+                Menu {
+                    ForEach(names, id: \.self) { name in
+                        Button(name) { store.updateSongSection(mark.id) { $0.name = name } }
+                    }
+                    Divider()
+                    Button("4 bars") { store.updateSongSection(mark.id) { $0.lengthBars = 4 } }
+                    Button("8 bars") { store.updateSongSection(mark.id) { $0.lengthBars = 8 } }
+                    Button("16 bars") { store.updateSongSection(mark.id) { $0.lengthBars = 16 } }
+                    Button("Next color") {
+                        store.updateSongSection(mark.id) { section in
+                            let index = palette.firstIndex(of: section.colorHex) ?? 0
+                            section.colorHex = palette[(index + 1) % palette.count]
+                        }
+                    }
+                    Button("Remove", role: .destructive) {
+                        store.deleteSongSection(mark.id)
+                    }
+                } label: {
+                    Text(mark.name)
+                        .font(.system(size: 8, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.black)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 4)
+                        .frame(width: max(36, CGFloat(mark.lengthBars) * barWidth - 2), height: 14, alignment: .leading)
+                        .background(Color(hex: mark.colorHex), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .offset(x: CGFloat(mark.startBar - originBar) * barWidth)
+            }
+        }
+        .frame(width: max(barWidth, CGFloat(max(bars, 1)) * barWidth), height: 16, alignment: .leading)
+        .allowsHitTesting(store.songSections.isEmpty == false)
     }
 }

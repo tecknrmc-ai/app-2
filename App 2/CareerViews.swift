@@ -1,441 +1,12 @@
 import AVFoundation
 import Accelerate
 import SwiftUI
-import UIKit
 import UniformTypeIdentifiers
-
-struct SeasonView: View {
-    @Environment(CoachStore.self) private var store
-    @StateObject private var camera = BoothCamera()
-
-    var body: some View {
-        @Bindable var store = store
-        ZStack {
-            LinearGradient(
-                colors: [Color.black, Color(red: 0.08, green: 0.07, blue: 0.05), Color.black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("90-DAY SEASON")
-                    .font(.caption.weight(.semibold))
-                    .tracking(1.6)
-                    .foregroundStyle(Color.coachAmber)
-                Text("Page \(store.seasonIndex + 1) of \(CoachCatalog.pages.count)")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-                TabView(selection: $store.seasonIndex) {
-                    ForEach(CoachCatalog.pages.indices, id: \.self) { index in
-                        seasonPage(CoachCatalog.pages[index])
-                            .tag(index)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .always))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(.horizontal, 4)
-        }
-        .onDisappear { camera.shutdown() }
-    }
-
-    private func seasonPage(_ page: SeasonPage) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text(page.days.uppercased())
-                    .font(.caption.weight(.semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(Color.coachSky)
-                Text(page.title)
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(page.brief)
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.88))
-                    .fixedSize(horizontal: false, vertical: true)
-                pageBody(page)
-                if let key = page.subKey, let grade = store.grades[key] {
-                    Text("\(grade.letter) · \(grade.overall). \(grade.feedback)")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.coachMint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                quiz(page)
-                if page.kind == .launch {
-                    Button("Export 90-day package") { store.exportPackage() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.coachMint)
-                }
-                Button(store.seasonIndex < CoachCatalog.pages.count - 1 ? "Continue" : "Season complete") {
-                    store.seasonIndex = min(CoachCatalog.pages.count - 1, store.seasonIndex + 1)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
-                .foregroundStyle(.black)
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 36)
-        }
-    }
-
-    @ViewBuilder private func pageBody(_ page: SeasonPage) -> some View {
-        @Bindable var store = store
-        switch page.kind {
-        case .branding:
-            TextField("Label", text: $store.brand.labelName).fieldBox()
-            TextField("Visual identity", text: $store.brand.visualIdentity).fieldBox()
-        case .pro:
-            ForEach(CoachCatalog.proChoices, id: \.self) { choice in
-                Button(choice) { store.brand.proChoice = choice }
-                    .buttonStyle(ChipStyle(on: store.brand.proChoice == choice, tint: .coachMint))
-            }
-        case .press:
-            TextField("Headline", text: $store.brand.pressHeadline).fieldBox()
-            TextField("Body", text: $store.brand.pressBody, axis: .vertical).lineLimit(3...6).fieldBox()
-        case .video:
-            cameraCard(page)
-        case .audio:
-            HStack {
-                Button("Sync booth take") { store.syncSeasonTake(page) }
-                    .buttonStyle(ChipStyle(on: true, tint: .coachMint))
-                Button("Open studio") { store.open(.studio) }
-                    .buttonStyle(ChipStyle(on: false, tint: .white))
-            }
-        case .marketing, .launch:
-            EmptyView()
-        }
-    }
-
-    private func cameraCard(_ page: SeasonPage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(page.subLabel ?? "Camera")
-                    .font(.subheadline.weight(.heavy))
-                Spacer()
-                if camera.recording {
-                    Text("REC \(camera.seconds)s")
-                        .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(Color.coachRose)
-                }
-            }
-            ZStack {
-                Color.black
-                if camera.running {
-                    CameraPreview(session: camera.session)
-                } else {
-                    Text("Camera ready · \(page.targetSec)s")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-            }
-            .frame(height: 160)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            HStack {
-                Button(camera.recording ? "Submit" : "Record") {
-                    if camera.recording {
-                        camera.stop()
-                    } else {
-                        camera.start(target: page.targetSec) { seconds in
-                            if let key = page.subKey {
-                                store.grade(key: key, seconds: seconds, target: page.targetSec, label: "Camera freestyle")
-                            }
-                        }
-                    }
-                }
-                .buttonStyle(ChipStyle(on: true, tint: .coachRose))
-                Button("Simulate") {
-                    if let key = page.subKey {
-                        store.grade(key: key, seconds: page.targetSec, target: page.targetSec, label: "Camera freestyle")
-                    }
-                }
-                .buttonStyle(ChipStyle(on: false, tint: .coachSky))
-            }
-        }
-    }
-
-    private func quiz(_ page: SeasonPage) -> some View {
-        let picked = store.quiz[page.id]
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("CHECKPOINT")
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                .foregroundStyle(Color.coachAmber)
-            Text(page.quiz.q).font(.subheadline.weight(.heavy))
-            ForEach(page.quiz.opts.indices, id: \.self) { index in
-                Button(page.quiz.opts[index]) { store.answer(page: page, choice: index) }
-                    .font(.footnote.weight(.semibold))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(fill(picked: picked, index: index, answer: page.quiz.ans), in: RoundedRectangle(cornerRadius: 10))
-                    .buttonStyle(.plain)
-            }
-        }
-    }
-
-    private func fill(picked: Int?, index: Int, answer: Int) -> Color {
-        guard let picked else { return Color.coachInset }
-        if index == answer { return Color.coachMint.opacity(0.25) }
-        if picked == index { return Color.coachRose.opacity(0.25) }
-        return Color.coachInset
-    }
-}
-
-struct BrandsView: View {
-    @Environment(CoachStore.self) private var store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Brands")
-                .font(.largeTitle.weight(.bold))
-            Text("Briefs you can pitch, money in escrow, and the page a scout sees.")
-                .font(.body)
-                .foregroundStyle(.white.opacity(0.72))
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                ForEach([("briefs", "Briefs"), ("escrow", "Escrow"), ("epk", "EPK")], id: \.0) { item in
-                    Button(item.1) { store.brandsTab = item.0 }
-                        .buttonStyle(ChipStyle(on: store.brandsTab == item.0, tint: .coachAmber))
-                }
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if store.brandsTab == "briefs" {
-                        ForEach(CoachCatalog.briefs) { brief in
-                            HardwareCard {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(brief.brand).font(.subheadline.weight(.semibold)).foregroundStyle(Color.coachSky)
-                                    Text(brief.title).font(.title3.weight(.semibold))
-                                    Text(brief.budget).font(.body.weight(.semibold)).foregroundStyle(Color.coachMint)
-                                    Text(brief.desc).font(.body).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
-                                    Button("Pitch the booth take") { store.pitch(brief) }
-                                        .buttonStyle(ChipStyle(on: true, tint: .coachAmber))
-                                }
-                            }
-                        }
-                    } else if store.brandsTab == "escrow" {
-                        ForEach(store.deals) { deal in
-                            HardwareCard(stroke: .coachMint.opacity(0.4)) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(deal.brand) — \(deal.title)").font(.subheadline.weight(.heavy))
-                                    Text("$\(deal.amount)").foregroundStyle(Color.coachMint).font(.system(.body, design: .monospaced).weight(.heavy))
-                                    Text(deal.status).font(.footnote).foregroundStyle(.white.opacity(0.7))
-                                }
-                            }
-                        }
-                    } else {
-                        HardwareCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text("VERIFIED EPK").font(.caption.monospaced()).foregroundStyle(Color.coachMint)
-                                        Text(store.artistName.isEmpty ? "Artist" : store.artistName).font(.title3.weight(.heavy))
-                                    }
-                                    Spacer()
-                                    Button(store.epkScout ? "Scout" : "Artist") { store.epkScout.toggle() }
-                                        .buttonStyle(ChipStyle(on: false, tint: .coachSky))
-                                }
-                                HStack {
-                                    ScoreGauge(label: "Ready", score: store.scores.overall, color: .coachAmber)
-                                    ScoreGauge(label: "Pocket", score: store.takes.first?.pocket ?? 91, color: .coachMint)
-                                    ScoreGauge(label: "Streak", score: min(100, store.streak * 8), color: .coachSky)
-                                }
-                                Text(store.epkScout ? "A&R sees readiness, pocket, and streak. Fees stay at 0% until the escrow funds." : "Artist view. The scout card hides unfinished splits.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.white.opacity(0.7))
-                            }
-                        }
-                    }
-                }
-                .padding(.bottom, 16)
-            }
-        }
-    }
-}
-
-struct ReleaseView: View {
-    @Environment(CoachStore.self) private var store
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Release")
-                .font(.largeTitle.weight(.bold))
-            Text("The packet that goes out, and the numbers that tell you if the song is holding.")
-                .font(.body)
-                .foregroundStyle(.white.opacity(0.72))
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("DDEX 4.3.2") { store.releaseTab = "ddex" }
-                    .buttonStyle(ChipStyle(on: store.releaseTab == "ddex", tint: .coachAmber))
-                Button("Telemetry") { store.releaseTab = "telemetry" }
-                    .buttonStyle(ChipStyle(on: store.releaseTab == "telemetry", tint: .coachAmber))
-            }
-            ScrollView {
-                if store.releaseTab == "ddex" {
-                    ddexForm
-                } else {
-                    telemetryForm
-                }
-            }
-        }
-    }
-
-    private var ddexForm: some View {
-        @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 8) {
-            TextField("UPC", text: $store.ddex.upc).fieldBox()
-            TextField("ISRC", text: $store.ddex.isrc).fieldBox()
-            TextField("ISWC", text: $store.ddex.iswc).fieldBox()
-            TextField("IPI", text: $store.ddex.ipi).fieldBox()
-            ForEach(CoachCatalog.qcItems, id: \.0) { item in
-                let on = store.qc.contains(item.0)
-                Button {
-                    if on { store.qc.removeAll { $0 == item.0 } } else { store.qc.append(item.0) }
-                } label: {
-                    Label(item.1, systemImage: on ? "checkmark.circle.fill" : "circle")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(on ? Color.coachMint : .white.opacity(0.7))
-            }
-            Text("CONTAINS AI")
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                .foregroundStyle(Color.coachAmber)
-            aiRow("Vocals", key: \.aiVocals)
-            aiRow("Beat", key: \.aiBeat)
-            aiRow("Artwork", key: \.aiArt)
-            HStack {
-                stamp("T-21", "DDEX", .coachMint)
-                stamp("T-14", "Spotify", .coachAmber)
-                stamp("T-10", "Apple", .coachSky)
-                stamp("T-0", "Drop", .coachRose)
-            }
-            Button("Export ERN 4.3.2 XML") { store.exportDDEX() }
-                .buttonStyle(ChipStyle(on: true, tint: .coachAmber))
-        }
-        .padding(.bottom, 16)
-    }
-
-    private func aiRow(_ title: String, key: WritableKeyPath<DDEXInfo, String>) -> some View {
-        @Bindable var store = store
-        return HStack {
-            Text(title).font(.caption.weight(.bold))
-            Spacer()
-            ForEach(CoachCatalog.aiOptions, id: \.self) { option in
-                Button(option) { store.ddex[keyPath: key] = option }
-                    .buttonStyle(ChipStyle(on: store.ddex[keyPath: key] == option, tint: .coachAmber))
-            }
-        }
-    }
-
-    private func stamp(_ time: String, _ name: String, _ color: Color) -> some View {
-        VStack {
-            Text(time).foregroundStyle(color)
-            Text(name)
-        }
-        .font(.system(size: 10, weight: .heavy, design: .monospaced))
-        .frame(maxWidth: .infinity)
-        .padding(8)
-        .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var telemetryForm: some View {
-        @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("1,000 STREAM GATE")
-                Spacer()
-                Text("\(store.telemetry.streams) / 1000")
-            }
-            .font(.system(size: 11, weight: .heavy, design: .monospaced))
-            .foregroundStyle(Color.coachSky)
-            ProgressView(value: Double(store.telemetry.streams), total: 1000).tint(.coachAmber)
-            slider("Save rate", value: $store.telemetry.saveRate, range: 2...30, tint: .coachMint)
-            slider("30s skip", value: $store.telemetry.skipRate30s, range: 10...65, tint: .coachRose)
-            slider("Completion", value: $store.telemetry.completionRate, range: 20...90, tint: .coachSky)
-            Button("Push adaptive mission") { store.pushAdaptive() }
-                .buttonStyle(ChipStyle(on: true, tint: .coachMint))
-        }
-        .padding(.bottom, 16)
-    }
-
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, tint: Color) -> some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(String(format: "%.1f%%", value.wrappedValue))
-            }
-            .font(.system(size: 11, weight: .heavy, design: .monospaced))
-            Slider(value: value, in: range).tint(tint)
-        }
-    }
-}
-
-struct GearView: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Gear")
-                    .font(.largeTitle.weight(.bold))
-                Text("Track on a Neve 1073. Mix on an SSL 4000E. Pick the mic that fits the vocal.")
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.78))
-                    .fixedSize(horizontal: false, vertical: true)
-                ForEach(CoachCatalog.mics) { mic in
-                    HardwareCard {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(mic.tag).font(.caption2.monospaced()).foregroundStyle(Color.coachRose)
-                                    Text(mic.name).font(.headline.weight(.heavy))
-                                }
-                                Spacer()
-                                Text(mic.price)
-                                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                                    .padding(6)
-                                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
-                            }
-                            Text(mic.desc).font(.body).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
-                            HStack {
-                                bar("Warmth", mic.warmth, .coachAmber)
-                                bar("Air", mic.air, .coachSky)
-                            }
-                        }
-                    }
-                }
-                HardwareCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("PREAMP VOICINGS").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.45))
-                        ForEach(CoachCatalog.preamps) { voice in
-                            HStack {
-                                Circle().fill(Color(hex: voice.hex)).frame(width: 8, height: 8)
-                                Text(voice.name).font(.subheadline.weight(.bold))
-                                Spacer()
-                                Text(voice.chip).font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.bottom, 16)
-        }
-    }
-
-    private func bar(_ title: String, _ value: Int, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("\(title) \(value)")
-                .font(.system(size: 9, weight: .heavy, design: .monospaced))
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.08))
-                    Capsule().fill(color).frame(width: geo.size.width * CGFloat(value) / 100)
-                }
-            }
-            .frame(height: 6)
-        }
-    }
-}
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct ProjectDrawer: View {
     @Environment(CoachStore.self) private var store
@@ -470,14 +41,24 @@ struct ProjectDrawer: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.white.opacity(0.45))
                     TextField("Search projects", text: $query)
-                        .textInputAutocapitalization(.never)
+                        .coachNoAutocap()
                         .autocorrectionDisabled()
                 }
                 .padding(12)
                 .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                Button { store.blankProject() } label: {
+                HStack(spacing: 8) {
+                    Button { store.askSave() } label: {
+                        Label("Save", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .frame(maxWidth: .infinity)
+                            .padding(12)
+                            .foregroundStyle(.black)
+                            .background(Color.coachMint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    Button { store.blankProject() } label: {
                     Label("New project", systemImage: "plus")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .frame(maxWidth: .infinity)
@@ -486,7 +67,15 @@ struct ProjectDrawer: View {
                         .background(Color.coachAmber, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                }
                 .padding(16)
+                .alert("Save project", isPresented: Binding(get: { store.savePrompt }, set: { store.savePrompt = $0 })) {
+                    TextField("Project name", text: Bindable(store).saveDraft)
+                    Button("Save") { store.commitNamedSave() }
+                    Button("Cancel", role: .cancel) { store.savePrompt = false }
+                } message: {
+                    Text("Saves this session in Projects so you can open it again from this page.")
+                }
                 List {
                     ForEach(results) { project in
                         VStack(alignment: .leading, spacing: 6) {
@@ -536,7 +125,7 @@ struct ProjectDrawer: View {
             }
             .background(Color.coachBG)
             .navigationTitle("Projects")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Back") { store.showProjects = false }
@@ -590,7 +179,7 @@ struct PlanSheet: View {
                 .foregroundStyle(.white.opacity(0.5))
         }
         .padding(20)
-        .presentationDetents([.medium])
+        .coachPresentationDetents([.medium])
         .preferredColorScheme(.dark)
     }
 }
@@ -620,7 +209,9 @@ struct XcodeSheet: View {
             .padding(10)
             .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
             Button("Copy") {
-                UIPasteboard.general.string = CoachCatalog.snippets.first { $0.id == store.xcodeTab }?.code
+                if let code = CoachCatalog.snippets.first(where: { $0.id == store.xcodeTab })?.code {
+                    PlatformPasteboard.copy(code)
+                }
                 store.flash("Copied")
             }
             .buttonStyle(ChipStyle(on: true, tint: .coachSky))
@@ -690,113 +281,184 @@ struct TunerSheet: View {
     }
 }
 
-struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession
+/// Clicks inside a macOS `ScrollView` often never reach `Button`. A tap gesture does.
+struct HardwareClick<Label: View>: View {
+    var action: () -> Void
+    @ViewBuilder var label: () -> Label
+    @State private var down = false
 
-    func makeUIView(context: Context) -> PreviewView {
-        let view = PreviewView()
-        view.preview.session = session
-        view.preview.videoGravity = .resizeAspectFill
-        return view
+    var body: some View {
+        label()
+            .scaleEffect(down ? 0.96 : 1)
+            .opacity(down ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.08), value: down)
+            .contentShape(Rectangle())
+            .onTapGesture { fire() }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default) { fire() }
     }
 
-    func updateUIView(_ uiView: PreviewView, context: Context) {
-        uiView.preview.session = session
-    }
-
-    final class PreviewView: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    private func fire() {
+        down = true
+        PlatformHaptics.medium()
+        action()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { down = false }
     }
 }
 
-final class BoothCamera: NSObject, ObservableObject, AVCaptureFileOutputRecordingDelegate {
-    let session = AVCaptureSession()
-    @Published var running = false
-    @Published var recording = false
-    @Published var seconds = 0
-    private let movie = AVCaptureMovieFileOutput()
-    private var started: Date?
-    private var timer: Timer?
-    private var onFinish: ((Int) -> Void)?
-    private var configured = false
+/// Same tap as HardwareClick, with a short press flash. A long-press here was eating clicks.
+struct PressClick<Label: View>: View {
+    var action: () -> Void
+    @ViewBuilder var label: () -> Label
 
-    func start(target: Int, done: @escaping (Int) -> Void) {
-        onFinish = done
-        AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard allowed, self.configure() else {
-                    done(target)
-                    return
-                }
-                if !self.session.isRunning {
-                    DispatchQueue.global(qos: .userInitiated).async { self.session.startRunning() }
-                }
-                self.running = true
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent("freestyle-\(UUID().uuidString).mov")
-                self.started = Date()
-                self.seconds = 0
-                self.movie.startRecording(to: url, recordingDelegate: self)
-                self.recording = true
-                self.timer?.invalidate()
-                self.timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                    guard let self, let started = self.started else { return }
-                    self.seconds = max(1, Int(Date().timeIntervalSince(started)))
+    var body: some View {
+        HardwareClick(action: action, label: label)
+    }
+}
+
+struct RMPadMenuButton: View {
+    @Binding var open: Bool
+
+    var body: some View {
+        HardwareClick {
+            withAnimation(.easeInOut(duration: 0.18)) { open.toggle() }
+        } label: {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(open ? .black : RMC136CTheme.amberGlow)
+                .frame(width: 36, height: 36)
+                .background(
+                    Circle().fill(open ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark)
+                )
+                .overlay(Circle().stroke(RMC136CTheme.amberGlow.opacity(open ? 1 : 0.55), lineWidth: 1.4))
+        }
+        .help("Menu")
+    }
+}
+
+/// The RMPad three-line menu. Same actions on the pad, piano, arrangement, and mixer.
+struct RMPadMenuPanel: View {
+    @Environment(CoachStore.self) private var store
+    var onClose: () -> Void
+    @State private var showMetro = false
+
+    private var onPad: Bool {
+        (store.padSession || store.padFull || store.padPianoMode) && store.pianoFull == false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                DawLogoTitle(compact: true)
+                Spacer()
+                HardwareClick {
+                    withAnimation(.easeInOut(duration: 0.18)) { onClose() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 28, height: 28)
+                        .background(RMC136CTheme.amberGlow, in: Circle())
                 }
             }
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 8) {
+                    menuRows
+                }
+            }
+            .frame(maxHeight: 360)
+        }
+        .padding(12)
+        .frame(width: 260, alignment: .topLeading)
+        .background(RMC136CTheme.chassisTop, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(RMC136CTheme.brushedAluminum, lineWidth: 1.2))
+        .shadow(color: .black.opacity(0.55), radius: 12, y: 6)
+        .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
+    }
+
+    private var menuRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            row(onPad && store.showPadArrangement && store.showPadGroupMixer == false ? "Close Arrangement" : "Arrangement", "timeline.selection") {
+                openArrangement()
+            }
+            row(onPad && store.showPadGroupMixer ? "Close Mixer" : "Mixer", "slider.vertical.3") {
+                openMixer()
+            }
+            row(store.padPianoMode ? "Pad Mode" : "Piano", store.padPianoMode ? "square.grid.2x2.fill" : "pianokeys") {
+                if store.padPianoMode { store.closePadPianoSurface() }
+                else { store.openPianoScreen() }
+            }
+            row(store.padFull || store.padSession ? "RMPad" : "Open RMPad", "square.grid.2x2.fill") {
+                store.openPadScreen()
+            }
+            row("Quick Keys", "keyboard") { store.togglePadQuickKeys() }
+            row(store.showSequencer ? "Close Sequencer" : "Sequencer", "square.grid.3x3.fill") {
+                withAnimation(.easeInOut(duration: 0.2)) { store.showSequencer.toggle() }
+            }
+            row(store.clickOn ? "Click Off" : "Click On", store.clickOn ? "metronome.fill" : "metronome") {
+                store.toggleClick()
+            }
+            row("Metronome", "metronome") { showMetro = true }
+            row(store.loopOn ? "Loop Off" : "Loop On", "repeat") { store.loopOn.toggle() }
+            row("Loop 4 Bars", "repeat") { store.setLoopLength(4) }
+            row("Loop 8 Bars", "repeat") { store.setLoopLength(8) }
+            row("Skip 4 Bars", "forward.end.fill") { store.nudgePlayhead(by: 4) }
+            row("New Project", "plus") {
+                if store.padSession { store.startPadMenu() } else { store.startNewFile() }
+            }
+            row("Save Project", "square.and.arrow.down") { store.saveNow() }
+            row("Export Project", "square.and.arrow.up") { store.exportProject() }
+            row("Main Menu", "house") { store.returnToMainMenu() }
         }
     }
 
-    func stop() {
-        if movie.isRecording { movie.stopRecording() }
-    }
-
-    func shutdown() {
-        timer?.invalidate()
-        if movie.isRecording { movie.stopRecording() }
-        if session.isRunning { session.stopRunning() }
-        running = false
-        recording = false
-    }
-
-    func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
-        let elapsed = Int(Date().timeIntervalSince(started ?? Date()).rounded())
-        DispatchQueue.main.async {
-            self.recording = false
-            self.timer?.invalidate()
-            let seconds = max(5, elapsed)
-            self.onFinish?(seconds)
-            self.onFinish = nil
+    private func openArrangement() {
+        onClose()
+        if onPad || store.pianoFull {
+            if store.showPadArrangement && store.showPadGroupMixer == false {
+                store.showPadArrangement = false
+            } else {
+                store.showPadGroupMixer = false
+                store.showPadArrangement = true
+                store.ensurePadTracks()
+            }
+        } else {
+            store.subview = .timeline
+            store.openArrangementStudio()
         }
     }
 
-    private func configure() -> Bool {
-        if configured { return true }
-        session.beginConfiguration()
-        session.sessionPreset = .vga640x480
-        guard
-            let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
-            let cameraInput = try? AVCaptureDeviceInput(device: camera),
-            session.canAddInput(cameraInput)
-        else {
-            session.commitConfiguration()
-            return false
+    private func openMixer() {
+        onClose()
+        if onPad || store.pianoFull {
+            if store.showPadArrangement && store.showPadGroupMixer {
+                store.showPadArrangement = false
+                store.showPadGroupMixer = false
+            } else {
+                store.showPadArrangement = true
+                store.showPadGroupMixer = true
+                store.ensurePadTracks()
+            }
+        } else {
+            store.openArrangementStudio()
+            store.subview = .mixer
         }
-        session.addInput(cameraInput)
-        if let mic = AVCaptureDevice.default(for: .audio),
-           let micInput = try? AVCaptureDeviceInput(device: mic),
-           session.canAddInput(micInput) {
-            session.addInput(micInput)
+    }
+
+    private func row(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        HardwareClick {
+            if title != "Metronome" { onClose() }
+            action()
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+                .padding(.horizontal, 10)
+                .background(RMC136CTheme.wellDark, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        guard session.canAddOutput(movie) else {
-            session.commitConfiguration()
-            return false
-        }
-        session.addOutput(movie)
-        session.commitConfiguration()
-        configured = true
-        return true
     }
 }
 
@@ -836,7 +498,12 @@ struct BeatPadView: View {
                     }
                     VStack(spacing: 8) {
                         hardwareBar
-                        if store.padChannels.indices.contains(slot) {
+                        #if os(macOS)
+                        if store.padKeyControl, store.padPianoMode == false {
+                            PadKeyStrip()
+                        }
+                        #endif
+                        if store.padPianoMode == false, store.padChannels.indices.contains(slot) {
                             HStack(alignment: .center, spacing: 10) {
                                 padScreen(slot)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -846,9 +513,15 @@ struct BeatPadView: View {
                             }
                             .frame(height: 134)
                         }
-                        padDeck
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
+                        Group {
+                            if store.padPianoMode {
+                                PadInlinePiano()
+                            } else {
+                                padDeck
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -865,8 +538,7 @@ struct BeatPadView: View {
         }
         .background(PadChassisBackground().ignoresSafeArea())
         .animation(.easeInOut(duration: 0.2), value: showChannel)
-        .animation(.easeInOut(duration: 0.18), value: showPadMenu)
-        .onAppear { store.ensurePadTracks() }
+        .animation(.easeInOut(duration: 0.18), value: store.padPianoMode)
         .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
         .confirmationDialog("Pad", isPresented: Binding(get: { padHoldSlot != nil }, set: { if $0 == false { padHoldSlot = nil } }), titleVisibility: .visible) {
             if let slot = padHoldSlot {
@@ -874,7 +546,10 @@ struct BeatPadView: View {
                     bank = .kick
                     bankSlot = BankTarget(id: slot)
                 }
-                Button("Piano Map") { store.openPadPiano(slot) }
+                Button("Piano Keys") {
+                    store.pianoFull = false
+                    store.openPadPiano(slot)
+                }
                 Button(store.padQuantizeSlots.contains(slot) ? "Quantize Off" : "Quantize This Pad") {
                     store.setPadQuantize(slot: slot, division: store.padInputDivision, enabled: store.padQuantizeSlots.contains(slot) == false)
                 }
@@ -885,27 +560,34 @@ struct BeatPadView: View {
         }
         .sheet(item: $bankSlot) { target in
             bankSheet(target.id)
-                .presentationDetents([.medium, .large])
+                .coachPresentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showTempo) {
             PadTempoSheet()
-                .presentationDetents([.medium, .large])
+                .coachPresentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showSampleEdit) {
             PadSampleEditor(slot: min(max(store.selectedPad, 0), max(store.padChannels.count - 1, 0)))
                 .environment(store)
-                .presentationDetents([.large])
+                .coachPresentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }
 
     private var hardwareBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 10) {
-            PadTransportButton(icon: "line.3.horizontal", glow: RMC136CTheme.amberGlow, active: showPadMenu) {
-                withAnimation(.easeInOut(duration: 0.18)) { showPadMenu.toggle() }
+        HStack(spacing: 8) {
+            RMPadMenuButton(open: $showPadMenu)
+            #if os(macOS)
+            PadKeyboardButton()
+            #endif
+            padBarTitle("Arrangement", on: store.showPadArrangement && store.showPadGroupMixer == false) {
+                openPadArrangement(mixer: false)
+            }
+            padBarTitle("Mixer", on: store.showPadArrangement && store.showPadGroupMixer) {
+                openPadArrangement(mixer: true)
             }
             if store.padFull || store.padSession {
                 PadTransportButton(icon: "xmark", glow: .white.opacity(0.35), active: false) {
@@ -921,138 +603,66 @@ struct BeatPadView: View {
             PadTransportButton(icon: "stop.fill", glow: RMC136CTheme.amberGlow, active: true) {
                 store.stopTransport(rewind: true)
             }
-            PadTransportButton(icon: "exclamationmark.triangle.fill", glow: RMC136CTheme.amberGlow, active: store.clickOn) {
-                store.toggleClick()
-            }
-            PadTransportButton(icon: "repeat", glow: RMC136CTheme.amberGlow, active: store.loopOn) {
-                store.loopOn.toggle()
-            }
-            .contextMenu {
-                Button("4 Bar Loop") { store.setLoopLength(4) }
-                Button("8 Bar Loop") { store.setLoopLength(8) }
-                Button(store.loopOn ? "Loop Off" : "Loop On") { store.loopOn.toggle() }
-            }
             PadTransportButton(icon: "record.circle", glow: Color(hex: "EF4444"), active: store.isRecording) {
                 store.toggleRecord()
             }
-            PadTransportButton(icon: "metronome", glow: RMC136CTheme.amberGlow, active: store.clickOn) {
-                showMetro = true
+            PadTransportButton(icon: store.clickOn ? "metronome.fill" : "metronome", glow: store.clickOn ? Color(hex: "34D399") : .white.opacity(0.55), active: store.clickOn) {
+                store.toggleClick()
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text("BAR")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundStyle(RMC136CTheme.amberGlow.opacity(0.55))
-                Text(CoachFormat.barClock(store.playhead, bars: store.songBars))
-                    .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(RMC136CTheme.amberGlow)
-            }
-            HStack(spacing: 6) {
-                Button { store.nudgeTempo(-1) } label: {
-                    Image(systemName: "minus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-                VStack(spacing: 0) {
-                    Text("\(store.bpm)")
-                        .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.white)
-                    Text("BPM")
-                        .font(.system(size: 8, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-                .frame(minWidth: 36)
-                Button { store.nudgeTempo(1) } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 4)
-            .background(RMC136CTheme.wellDark, in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
-            .onLongPressGesture(minimumDuration: 0.4) { showTempo = true }
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.showSequencer.toggle() }
-            } label: {
-                Image(systemName: "square.grid.3x3.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(store.showSequencer ? .black : .white)
-                    .frame(width: 32, height: 28)
-                    .background(store.showSequencer ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.showPadArrangement.toggle() }
-            } label: {
-                Image(systemName: "timeline.selection")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(store.showPadArrangement ? .black : .white)
-                    .frame(width: 32, height: 28)
-                    .background(store.showPadArrangement ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Button { store.openPianoScreen() } label: {
-                Image(systemName: "pianokeys")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 32, height: 28)
-                    .background(RMC136CTheme.wellDark, in: Capsule())
-            }
-            .buttonStyle(.plain)
+            TransportLEDStrip(accent: RMC136CTheme.amberGlow, showTitle: true)
+                .frame(minWidth: 220)
+                .onLongPressGesture(minimumDuration: 0.4) { showTempo = true }
+            SessionPeakBar(full: true, onClear: { store.clearClips() })
+                .frame(maxWidth: 320)
         }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        .padding(.trailing, 8)
         }
+        .padding(.leading, 8)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 14)
-                .fill(RMC136CTheme.railSurface)
+                .fill(LinearGradient(colors: [Color(hex: "14181F"), Color(hex: "0D0F13")], startPoint: .top, endPoint: .bottom))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(RMC136CTheme.brushedAluminum, lineWidth: 1))
         )
     }
 
     private var padMenuDrop: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                DawLogoTitle(compact: true)
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { showPadMenu = false }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.black)
-                        .frame(width: 28, height: 28)
-                        .background(RMC136CTheme.amberGlow, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            padMenuRow("New Project", "plus") {
-                showPadMenu = false
-                if store.padSession { store.startPadMenu() } else { store.startNewFile() }
-            }
-            padMenuRow("Save Project", "square.and.arrow.down") {
-                showPadMenu = false
-                store.saveNow()
-            }
-            padMenuRow("Export Project", "square.and.arrow.up") {
-                showPadMenu = false
-                store.exportProject()
-            }
-            padMenuRow("Main Menu", "house") {
-                showPadMenu = false
-                store.returnToMainMenu()
-            }
+        RMPadMenuPanel {
+            withAnimation(.easeInOut(duration: 0.18)) { showPadMenu = false }
         }
-        .padding(12)
-        .frame(width: 250)
-        .background(RMC136CTheme.chassisTop, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(RMC136CTheme.brushedAluminum, lineWidth: 1.2))
-        .shadow(color: .black.opacity(0.55), radius: 12, y: 6)
+    }
+
+    private func openPadArrangement(mixer: Bool) {
+        let showingThis = store.showPadArrangement && store.showPadGroupMixer == mixer
+        if showingThis {
+            store.showPadArrangement = false
+            store.showPadGroupMixer = false
+        } else {
+            store.showPadArrangement = true
+            store.showPadGroupMixer = mixer
+            store.ensurePadTracks()
+        }
+    }
+
+    private func padBarTitle(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        HardwareClick(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                .foregroundStyle(on ? Color(hex: "1A1208") : .white)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(
+                    LinearGradient(
+                        colors: on ? [Color(hex: "F4B351"), Color(hex: "D49339")] : [Color(hex: "2A303A"), Color(hex: "15181E")],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    in: Capsule()
+                )
+                .overlay(Capsule().stroke(on ? Color.white.opacity(0.45) : Color.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 1, y: 1)
+        }
     }
 
     private func padMenuRow(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -1094,9 +704,6 @@ struct BeatPadView: View {
                             .foregroundStyle(RMC136CTheme.amberGlow)
                             .lineLimit(1)
                         Spacer()
-                        Text(CoachFormat.barClock(store.playhead, bars: store.songBars))
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundStyle(RMC136CTheme.amberGlow)
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { showChannel.toggle() }
                         } label: {
@@ -1138,9 +745,13 @@ struct BeatPadView: View {
                         .buttonStyle(.plain)
                     }
                     HStack(alignment: .center, spacing: 8) {
-                        Text(store.countIn > 0 ? "COUNT \(store.countInReadout)" : "BAR \(Int(max(0, store.playhead - 1)))")
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(RMC136CTheme.amberGlow.opacity(0.8))
+                        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                            if store.countIn > 0 {
+                                Text("COUNT \(store.countInReadout)")
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(RMC136CTheme.amberGlow.opacity(0.8))
+                            }
+                        }
                         PadWaveformBars(samples: BeatPadView.waveforms[min(slot, BeatPadView.waveforms.count - 1)], color: RMC136CTheme.amberWave)
                             .frame(maxWidth: .infinity)
                             .frame(height: 28)
@@ -1320,7 +931,8 @@ struct BeatPadView: View {
     private func channelStrip(_ slot: Int) -> some View {
         let lane = store.padChannels[slot]
         let tint = Color(hex: colors[slot])
-        return TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+        // 12 Hz is enough for pad meters and keeps macOS from thrashing the main thread.
+        return TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { context in
             let age = context.date.timeIntervalSince(lane.peakedAt)
             let level = lane.mute ? 0 : lane.peak * max(0, 1 - age / 0.45) * lane.volume
             let decibels = level <= 0.001 ? -60.0 : min(0, 20 * log10(level))
@@ -1353,20 +965,12 @@ struct BeatPadView: View {
     }
 
     private var padTabBar: some View {
-        let tabs: [(CoachTab, String)] = [
-            (.coach, "gauge.with.dots.needle.67percent"),
-            (.studio, "mic"),
-            (.brands, "square.grid.2x2.fill"),
-            (.season, "calendar"),
-            (.release, "checkmark.shield"),
-            (.gear, "slider.horizontal.3")
-        ]
-        return HStack {
-            ForEach(tabs, id: \.0) { tab, icon in
+        HStack {
+            ForEach(CoachTab.allCases) { tab in
                 let selected = tab == .brands ? (store.tab == .brands || store.padFull) : store.tab == tab
                 Button { store.open(tab) } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: icon)
+                        Image(systemName: tab.symbol)
                             .font(.system(size: 16, weight: .semibold))
                         Text(tab.label)
                             .font(.system(size: 10, weight: selected ? .bold : .medium))
@@ -1399,7 +1003,7 @@ struct BeatPadView: View {
                             StudioPad(
                                 title: store.padChannels[slot].name,
                                 number: slot + 1,
-                                tint: UIColor(Color(hex: colors[slot])),
+                                tint: Color(hex: colors[slot]),
                                 selected: store.selectedPad == slot,
                                 muted: store.padChannels[slot].mute,
                                 pressed: pressedPad == slot
@@ -1418,9 +1022,19 @@ struct BeatPadView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    #if os(macOS)
+    private func flashPadKey(_ slot: Int) {
+        pressedPad = slot
+        store.playPad(slot: slot, velocity: 0.9)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            if pressedPad == slot { pressedPad = nil }
+        }
+    }
+    #endif
 
     private func bankSheet(_ slot: Int) -> some View {
         let lane = store.padChannels[slot]
@@ -1443,7 +1057,7 @@ struct BeatPadView: View {
             }
             .padding(16)
             .background(Color.coachBG)
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { bankSlot = nil }
@@ -1459,7 +1073,7 @@ struct BeatPadView: View {
             auditionID = lane.fileName ?? "name:\(lane.name)"
         }
         .foregroundStyle(.white)
-        .fileImporter(isPresented: Binding(get: { store.importingPadSound }, set: { store.importingPadSound = $0 }), allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: Binding(get: { store.importingPadSound }, set: { store.importingPadSound = $0 }), allowedContentTypes: [.audio, .midi], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 store.importUserPadSounds(urls)
             }
@@ -1509,7 +1123,7 @@ struct BeatPadView: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], spacing: 8) {
                         if item == .user {
-                            ForEach(store.userPadSounds) { sound in
+                            ForEach(store.userPadSounds.filter { $0.kind != "loop" }) { sound in
                                 userSoundCell(sound, slot: slot)
                             }
                         }
@@ -1530,7 +1144,7 @@ struct BeatPadView: View {
     }
 
     private func sectionCount(_ item: PadBank) -> Int {
-        if item == .user { return store.userPadSounds.count }
+        if item == .user { return store.userPadSounds.filter { $0.kind != "loop" }.count }
         return item.samples.count + item.sounds.count
     }
 
@@ -1611,6 +1225,354 @@ struct BeatPadView: View {
 
 }
 
+enum PianoQuickKeys {
+    static let labels: [Int: String] = [
+        0: "A", 1: "W", 2: "S", 3: "E", 4: "D",
+        5: "F", 6: "T", 7: "G", 8: "Y", 9: "H", 10: "U", 11: "J", 12: "K"
+    ]
+}
+
+#if os(macOS)
+struct ComputerKeyboardButton: View {
+    @Environment(CoachStore.self) private var store
+
+    var body: some View {
+        HardwareClick { store.toggleComputerKeyboard() } label: {
+            Label("Keyboard", systemImage: "keyboard")
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .foregroundStyle(store.padQuickKeys ? .black : .white)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(store.padQuickKeys ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark, in: Capsule())
+        }
+    }
+}
+
+struct PadKeyboardButton: View {
+    @Environment(CoachStore.self) private var store
+
+    var body: some View {
+        HardwareClick { store.togglePadKeyControl() } label: {
+            Label("Pad Keys", systemImage: "keyboard")
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .foregroundStyle(store.padKeyControl ? .black : .white)
+                .padding(.horizontal, 12)
+                .frame(height: 30)
+                .background(store.padKeyControl ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark, in: Capsule())
+        }
+    }
+}
+
+struct PadKeyStrip: View {
+    @Environment(CoachStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(1...8, id: \.self) { key in
+                let slot = key - 1
+                let held = store.heldPadKeys.contains(key)
+                let name = store.padChannels.indices.contains(slot) ? store.padChannels[slot].name : "Pad \(key)"
+                VStack(spacing: 2) {
+                    Text("\(key)")
+                        .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                    Text(name)
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(held ? .black : .white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(held ? RMC136CTheme.amberGlow : RMC136CTheme.wellDark, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 1))
+            }
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Logic-style computer keys. White keys sit on the bottom row, black keys on the top.
+struct ComputerKeyStrip: View {
+    @Environment(CoachStore.self) private var store
+    private let white: [(String, String)] = [("A", "C"), ("S", "D"), ("D", "E"), ("F", "F"), ("G", "G"), ("H", "A"), ("J", "B"), ("K", "C")]
+    private let black: [(String, String)] = [("W", "C#"), ("E", "D#"), ("T", "F#"), ("Y", "G#"), ("U", "A#")]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                ForEach(black, id: \.0) { key in
+                    keyCap(key.0, note: key.1, black: true)
+                }
+            }
+            .padding(.leading, 22)
+            HStack(spacing: 4) {
+                ForEach(white, id: \.0) { key in
+                    keyCap(key.0, note: key.1, black: false)
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func keyCap(_ letter: String, note: String, black: Bool) -> some View {
+        let held = store.heldComputerKeys.contains(Character(letter.lowercased()))
+        return VStack(spacing: 1) {
+            Text(letter)
+                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+            Text(note)
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+        }
+        .foregroundStyle(held ? .black : (black ? .white : .black))
+        .frame(width: black ? 36 : 44, height: black ? 32 : 40)
+        .background(held ? Color(hex: "F4B351") : (black ? Color(hex: "1C1F26") : Color(hex: "F4F1EA")), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Color.white.opacity(0.2), lineWidth: 1))
+    }
+}
+#endif
+
+/// In-place RMPad piano: replaces the pad grid without leaving BeatPadView.
+private struct PadInlinePiano: View {
+    @Environment(CoachStore.self) private var store
+    @FocusState private var keysFocused: Bool
+    @State private var heldQuick = Set<Character>()
+    @State private var bankCategory = "All"
+    private var patch: PianoBank { pianoBanks(store).first { $0.name == store.pianoPatch } ?? PianoBank.catalog[0] }
+    private var accent: Color { Color(hex: patch.accent) }
+    private var shownBanks: [PianoBank] {
+        let banks = pianoBanks(store)
+        return bankCategory == "All" ? banks : banks.filter { $0.category == bankCategory }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HardwareClick { store.closePadPianoSurface() } label: {
+                    Label("Close", systemImage: "xmark")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(RMC136CTheme.amberGlow, in: Capsule())
+                }
+                #if os(macOS)
+                ComputerKeyboardButton()
+                #endif
+                HStack(spacing: 6) {
+                    Button { store.nudgeOctave(-1) } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    Text("C\(store.pianoOctave)")
+                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                        .frame(minWidth: 28)
+                    Button { store.nudgeOctave(1) } label: {
+                        Image(systemName: "chevron.up").font(.system(size: 11, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(RMC136CTheme.wellDark, in: Capsule())
+                PianoTransposeButtons()
+                Spacer(minLength: 0)
+                Text(store.pianoPatch)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+            }
+            if store.padQuickKeys {
+                Text("A…K notes · Z transpose − · X transpose + · Esc closes Quick Keys")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(RMC136CTheme.amberGlow.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            PianoModTuneBars(accent: accent)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(PianoBank.categories, id: \.self) { cat in
+                        Button { bankCategory = cat } label: {
+                            Text(cat)
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(bankCategory == cat ? .black : .white.opacity(0.75))
+                                .padding(.horizontal, 10)
+                                .frame(height: 26)
+                                .background(bankCategory == cat ? accent : RMC136CTheme.wellDark, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(shownBanks) { item in
+                        let on = store.pianoPatch == item.name
+                        Button {
+                            store.pianoPatch = item.name
+                            store.pianoFilter = item.filter
+                            store.pianoReverb = item.reverb
+                            store.playPiano(midi: (store.pianoOctave + 1) * 12 + 12, velocity: 0.45)
+                        } label: {
+                            Text(item.shortName)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(on ? accent : .white.opacity(0.85))
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(on ? accent.opacity(0.16) : RMC136CTheme.wellDark, in: Capsule())
+                                .overlay(Capsule().stroke(on ? accent : Color.white.opacity(0.12), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                VStack(spacing: 6) {
+                    WideWheel(value: Binding(get: { store.pianoTune }, set: { store.pianoTune = $0 }), spring: true)
+                    Text("TUNE").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+                    WideWheel(value: Binding(get: { store.pianoMod }, set: { store.pianoMod = $0 }), spring: false)
+                    Text("MOD").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+                }
+                .padding(6)
+                .frame(width: 52)
+                .frame(maxHeight: .infinity)
+                .clipped()
+                .background(RMC136CTheme.wellDark, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .frame(maxWidth: .infinity)
+            #if os(macOS)
+            if store.padQuickKeys {
+                ComputerKeyStrip()
+            }
+            #endif
+            PianoKeyboard(
+                    octave: store.pianoOctave,
+                    span: 17,
+                    showLabels: store.pianoLabels,
+                    quickLabels: store.padQuickKeys ? PianoQuickKeys.labels : [:]
+                ) { midi, velocity in
+                    store.playPiano(midi: midi, velocity: velocity, hold: true)
+                } onRelease: { midi in
+                    store.releasePiano(midi: midi)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 168)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(accent.opacity(0.45), lineWidth: 1))
+        }
+        .padding(8)
+        .background(RMC136CTheme.chassisTop.opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(RMC136CTheme.brushedAluminum, lineWidth: 1))
+        .focusable(store.padQuickKeys)
+        .focused($keysFocused)
+        .onChange(of: store.padQuickKeys) { _, on in
+            keysFocused = on
+            if on == false {
+                for ch in heldQuick {
+                    if let midi = store.pianoMidi(forQuickKey: ch) { store.releasePiano(midi: midi) }
+                }
+                heldQuick.removeAll()
+            }
+        }
+        .onAppear {
+            if store.padQuickKeys { keysFocused = true }
+        }
+        .onKeyPress(phases: .down) { press in
+            guard store.padQuickKeys else { return .ignored }
+            if press.key == .escape {
+                store.padQuickKeys = false
+                return .handled
+            }
+            guard let ch = press.characters.lowercased().first else { return .ignored }
+            if ch == "z" {
+                store.nudgeTranspose(-1)
+                return .handled
+            }
+            if ch == "x" {
+                store.nudgeTranspose(1)
+                return .handled
+            }
+            guard let midi = store.pianoMidi(forQuickKey: ch) else { return .ignored }
+            if heldQuick.insert(ch).inserted {
+                store.playPiano(midi: midi, velocity: 0.85)
+            }
+            return .handled
+        }
+        .onKeyPress(phases: .up) { press in
+            guard store.padQuickKeys, let ch = press.characters.lowercased().first else { return .ignored }
+            guard heldQuick.remove(ch) != nil, let midi = store.pianoMidi(forQuickKey: ch) else { return .ignored }
+            store.releasePiano(midi: midi)
+            return .handled
+        }
+    }
+
+}
+
+private struct PianoTransposeButtons: View {
+    @Environment(CoachStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { store.nudgeTranspose(-1) } label: {
+                Text("Z −")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 30)
+                    .background(RMC136CTheme.wellDark, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Text(store.pianoTranspose == 0 ? "0" : String(format: "%+d", store.pianoTranspose))
+                .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                .foregroundStyle(RMC136CTheme.amberGlow)
+                .frame(minWidth: 28)
+            Button { store.nudgeTranspose(1) } label: {
+                Text("X +")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 30)
+                    .background(RMC136CTheme.wellDark, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private struct PianoModTuneBars: View {
+    @Environment(CoachStore.self) private var store
+    var accent: Color
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 8) {
+                Text("TUNE")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 40, alignment: .leading)
+                Slider(value: Binding(get: { store.pianoTune }, set: { store.pianoTune = $0 }), in: 0...1)
+                    .tint(accent)
+                Button("CTR") { store.pianoTune = 0.5 }
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(accent)
+            }
+            HStack(spacing: 8) {
+                Text("MOD")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 40, alignment: .leading)
+                Slider(value: Binding(get: { store.pianoMod }, set: { store.pianoMod = $0 }), in: 0...1)
+                    .tint(accent)
+                Text("\(Int(store.pianoMod * 100))")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(accent)
+                    .frame(width: 28, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
 private struct PadProjectMenu: View {
     @Environment(CoachStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -1673,7 +1635,7 @@ private struct PadTempoSheet: View {
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.5))
                 TextField("BPM", text: $draft)
-                    .keyboardType(.numberPad)
+                    .coachNumberPad()
                     .multilineTextAlignment(.center)
                     .font(.system(size: 28, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white)
@@ -1707,7 +1669,7 @@ private struct PadTempoSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(RMC136CTheme.chassisBottom.ignoresSafeArea())
             .navigationTitle("BPM")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -1766,12 +1728,51 @@ private struct PianoBank: Identifiable {
         .init(id: 7, code: "07", name: "Crystal DX7", shortName: "Crystal DX7", category: "Keys", accent: "2DD4BF", filter: 0.96, reverb: 0.42, attack: 0.92),
         .init(id: 8, code: "08", name: "Moog Sub 808", shortName: "Sub 808", category: "Bass", accent: "FB7185", filter: 0.45, reverb: 0.08, attack: 0.98),
         .init(id: 9, code: "09", name: "Upright Piano KW", shortName: "Upright KW", category: "Sound Bank", accent: "E8D5A3", filter: 1, reverb: 0.22, attack: 0.9, license: "CC0", credit: "Upright Piano KW by FreePats. CC0 1.0.", bankFile: "UprightPianoKW.sf2"),
-        .init(id: 10, code: "10", name: "YDP Grand Piano", shortName: "YDP Grand", category: "Sound Bank", accent: "F5E6C8", filter: 1, reverb: 0.3, attack: 0.9, license: "CC-BY 3.0", credit: "YDP Grand Piano soundfont by FreePats (roberto@zenvoid.org), built from Zenph Studios Yamaha Disklavier Pro samples for the OLPC sound library (Dr. Mikhail Krishtal and team). CC-BY 3.0. https://creativecommons.org/licenses/by/3.0/", bankFile: "YDPGrandPiano.sf2")
+        .init(id: 10, code: "10", name: "YDP Grand Piano", shortName: "YDP Grand", category: "Sound Bank", accent: "F5E6C8", filter: 1, reverb: 0.3, attack: 0.9, license: "CC-BY 3.0", credit: "YDP Grand Piano soundfont by FreePats (roberto@zenvoid.org), built from Zenph Studios Yamaha Disklavier Pro samples for the OLPC sound library (Dr. Mikhail Krishtal and team). CC-BY 3.0. https://creativecommons.org/licenses/by/3.0/", bankFile: "YDPGrandPiano.sf2"),
+        .init(id: 11, code: "11", name: "Tine Electric Piano", shortName: "Tine EP", category: "Electric Piano", accent: "F6C177", filter: 0.78, reverb: 0.34, attack: 0.86, license: "Built-in", credit: "Built-in tine electric piano. No download. Expression and reverb follow the piano mod and reverb bars. Drop in an open-license Rhodes or Wurlitzer .sf2 to play it through the sampler instead."),
+        .init(id: 12, code: "12", name: "Reed Electric Piano", shortName: "Reed EP", category: "Electric Piano", accent: "E7B089", filter: 0.7, reverb: 0.22, attack: 0.9, license: "Built-in", credit: "Built-in reed electric piano. No download. An imported .sf2 with this name plays through AVAudioUnitSampler.")
     ]
-    static let categories = ["All", "Sound Bank", "Piano", "Brass", "Strings", "Keys", "Synth", "Bass"]
+    static let categories = ["All", "Electric Piano", "Sound Bank", "Piano", "Brass", "Strings", "Keys", "Synth", "Bass"]
+}
+
+@MainActor
+private func pianoBanks(_ store: CoachStore) -> [PianoBank] {
+    let imported = AUHostManager.shared.importedSoundFonts().enumerated().map { index, font in
+        PianoBank(
+            id: 200 + index,
+            code: "SF",
+            name: font.name,
+            shortName: font.name,
+            category: "Electric Piano",
+            accent: "F6C177",
+            filter: 0.8,
+            reverb: 0.3,
+            attack: 0.9,
+            license: "SF2",
+            credit: "SoundFont you loaded. It plays through the built-in sampler.",
+            bankFile: font.fileName
+        )
+    }
+    let installed = AUHostManager.shared.featuredElectricPianos.enumerated().map { index, plugin in
+        PianoBank(
+            id: 300 + index,
+            code: "AU",
+            name: plugin.name,
+            shortName: plugin.name,
+            category: "Electric Piano",
+            accent: "7DD3FC",
+            filter: 0.9,
+            reverb: 0.28,
+            attack: 0.9,
+            license: "AU",
+            credit: "Installed Audio Unit. It is not bundled in this app."
+        )
+    }
+    return PianoBank.catalog + imported + installed
 }
 
 private struct SoundLicenseCredits: View {
+    @Environment(CoachStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     private var credits: [PianoBank] { PianoBank.catalog.filter { $0.credit.isEmpty == false } }
 
@@ -1793,12 +1794,20 @@ private struct SoundLicenseCredits: View {
                         .font(.footnote)
                 }
                 Section("Not included in this app") {
-                    Text("Vital, Surge XT, Dexed, Spitfire LABS, and Decent Sampler stay on the device as Audio Units. They are not bundled in the app.")
+                    Text("Spitfire LABS, Keyzone Classic, Dexed, TDR Kotelnikov, RoughRider 3, MJUCjr, OTT, and Dirty LA stay on your Mac or phone as Audio Units. They are not bundled. Load the Audio Unit, or a VST if that is what you downloaded. Apple’s Dynamics Processor and Peak Limiter are already on every channel strip.")
+                        .font(.footnote)
+                    Text("Tine EP and Reed EP play with no download. An open-license .sf2 or .sf3 electric piano can be loaded into the built-in sampler.")
                         .font(.footnote)
                 }
             }
             .navigationTitle("Sound & License Credits")
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Load SF2 or Plugin") {
+                        dismiss()
+                        store.importingPlugin = true
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -1817,6 +1826,7 @@ struct SidewaysPiano: View {
             }
         }
         .background(PianoLook.chassis.ignoresSafeArea())
+        .onAppear { AUHostManager.shared.scan() }
     }
 }
 
@@ -1827,7 +1837,8 @@ struct PortraitPianoPage: View {
     @State private var showMetro = false
     @State private var showChannel = false
     @State private var showBanks = true
-    private var patch: PianoBank { PianoBank.catalog.first { $0.name == store.pianoPatch } ?? PianoBank.catalog[0] }
+    @State private var showPageMenu = false
+    private var patch: PianoBank { pianoBanks(store).first { $0.name == store.pianoPatch } ?? PianoBank.catalog[0] }
     private var accent: Color { Color(hex: patch.accent) }
     private var midiCount: Int {
         store.tracks.filter { $0.id == "trk-piano" || $0.id.hasPrefix("trk-inst-") }.reduce(0) { $0 + $1.clips.reduce(0) { $0 + $1.notes.count } }
@@ -1840,35 +1851,35 @@ struct PortraitPianoPage: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            GeometryReader { geo in
-                let keyHeight = min(156, max(118, geo.size.height * 0.2))
-                HStack(alignment: .top, spacing: 8) {
-                    if showChannel {
-                        pianoStrip
-                            .frame(width: 132)
-                            .frame(maxHeight: .infinity)
-                    }
-                    VStack(spacing: 8) {
-                        topBar
-                            .padding(.leading, 86)
-                        ScrollView(showsIndicators: false) {
-                            VStack(spacing: 9) {
-                                transportCard
-                                oled.frame(height: 132)
-                                soundbank
-                                macros
-                            }
+        GeometryReader { geo in
+            let keyHeight = min(200, max(150, geo.size.height * 0.26))
+            HStack(alignment: .top, spacing: 8) {
+                if showChannel {
+                    pianoStrip
+                        .frame(width: 132)
+                        .frame(maxHeight: .infinity)
+                }
+                VStack(spacing: 8) {
+                    topBar
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 9) {
+                            transportCard
+                            oled.frame(height: 88)
+                            soundbank
+                            macros
                         }
-                        .layoutPriority(1)
-                        keyboard
-                            .frame(maxWidth: .infinity)
-                            .frame(height: keyHeight)
                     }
+                    .layoutPriority(1)
+                    #if os(macOS)
+                    if store.padQuickKeys {
+                        ComputerKeyStrip()
+                    }
+                    #endif
+                    keyboard
+                        .frame(maxWidth: .infinity)
+                        .frame(height: keyHeight)
                 }
             }
-            pianoBackButton
-                .padding(.leading, 8)
-                .padding(.top, 4)
         }
         .padding(.horizontal, 8)
         .padding(.top, 4)
@@ -1878,6 +1889,12 @@ struct PortraitPianoPage: View {
         .onAppear { store.ensurePianoTrack() }
         .sheet(isPresented: $showCredits) { SoundLicenseCredits() }
         .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
+        if showPageMenu {
+            RMPadMenuPanel { showPageMenu = false }
+                .padding(.top, 48)
+                .padding(.leading, 8)
+        }
+        }
     }
 
     private var pianoBackButton: some View {
@@ -1897,6 +1914,24 @@ struct PortraitPianoPage: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
+            RMPadMenuButton(open: $showPageMenu)
+            pianoBackButton
+            #if os(macOS)
+            ComputerKeyboardButton()
+            #endif
+            Button { showMetro = true } label: {
+                Image(systemName: store.clickOn ? "metronome.fill" : "metronome")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(store.clickOn ? .black : PianoLook.text)
+                    .frame(width: 32, height: 30)
+                    .background(store.clickOn ? Color.coachAmber : PianoLook.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            SessionPeakBar(full: true, onClear: { store.clearClips() })
+                .frame(maxWidth: 240)
+            PageTransport()
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { store.showPadArrangement.toggle() }
             } label: {
@@ -1912,7 +1947,6 @@ struct PortraitPianoPage: View {
                 .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
-            Spacer()
             HStack(spacing: 5) {
                 Circle().fill(accent).frame(width: 6, height: 6).shadow(color: accent, radius: 4)
                 Text("AUDIO • PIANO")
@@ -1923,13 +1957,14 @@ struct PortraitPianoPage: View {
             .padding(.vertical, 4)
             .background(PianoLook.panel, in: Capsule())
             .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
-            Spacer()
             Text("\(midiCount) MIDI")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(accent)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(accent.opacity(0.14), in: Capsule())
+            TransportLEDStrip(accent: accent, showTitle: true)
+                .frame(minWidth: 180)
             Button { store.closePianoToArrangement() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -1939,6 +1974,8 @@ struct PortraitPianoPage: View {
                     .overlay(Circle().stroke(PianoLook.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
+            }
+            }
         }
     }
 
@@ -1955,33 +1992,6 @@ struct PortraitPianoPage: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(PianoLook.control, in: Capsule())
-                .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
-                Spacer()
-                HStack(spacing: 7) {
-                    Text(CoachFormat.barClock(store.playhead, bars: store.songBars))
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundStyle(PianoLook.text)
-                    HStack(spacing: 4) {
-                        ForEach(0..<4, id: \.self) { beat in
-                            Circle()
-                                .fill(playing && beatLED == beat ? accent : Color.white.opacity(0.16))
-                                .frame(width: 5, height: 5)
-                        }
-                    }
-                }
-                Spacer()
-                HStack(spacing: 8) {
-                    Button { store.nudgeTempo(-1) } label: { Image(systemName: "minus").font(.system(size: 10, weight: .bold)) }
-                    VStack(spacing: 0) {
-                        Text("\(store.bpm)").font(.system(size: 12, weight: .bold, design: .monospaced))
-                        Text("BPM").font(.system(size: 7.5, weight: .bold, design: .monospaced)).foregroundStyle(PianoLook.muted)
-                    }
-                    Button { store.nudgeTempo(1) } label: { Image(systemName: "plus").font(.system(size: 10, weight: .bold)) }
-                }
-                .foregroundStyle(PianoLook.text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
                 .background(PianoLook.control, in: Capsule())
                 .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
             }
@@ -2009,14 +2019,6 @@ struct PortraitPianoPage: View {
                         .overlay(RoundedRectangle(cornerRadius: 9).stroke(PianoLook.line, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-            }
-            if store.countIn > 0 {
-                Text("COUNT \(store.countInReadout)")
-                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(6)
-                    .background(Color(hex: "FACC15"), in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .padding(10)
@@ -2120,7 +2122,7 @@ struct PortraitPianoPage: View {
     }
 
     private var soundbank: some View {
-        let shown = PianoBank.catalog.filter { store.pianoCategory == "All" || $0.category == store.pianoCategory }
+        let shown = pianoBanks(store).filter { store.pianoCategory == "All" || $0.category == store.pianoCategory }
         return VStack(spacing: 8) {
             if showBanks == false {
                 Button {
@@ -2252,6 +2254,11 @@ struct PortraitPianoPage: View {
                 slider("FILTER CUTOFF", value: store.pianoFilter) { store.pianoFilter = $0 }
                 slider("REVERB SPACE", value: store.pianoReverb) { store.pianoReverb = $0 }
             }
+            PianoModTuneBars(accent: accent)
+            HStack {
+                PianoTransposeButtons()
+                Spacer()
+            }
         }
         .padding(10)
         .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 16))
@@ -2259,11 +2266,17 @@ struct PortraitPianoPage: View {
     }
 
     private var keyboard: some View {
-        PianoKeyboard(octave: store.pianoOctave, span: 17, showLabels: store.pianoLabels) { midi, velocity in
-            store.playPiano(midi: midi, velocity: velocity)
+        PianoKeyboard(
+            octave: store.pianoOctave,
+            span: 17,
+            showLabels: store.pianoLabels,
+            quickLabels: store.padQuickKeys ? PianoQuickKeys.labels : [:]
+        ) { midi, velocity in
+            store.playPiano(midi: midi, velocity: velocity, hold: true)
         } onRelease: { midi in
             store.releasePiano(midi: midi)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(0.35), lineWidth: 1))
     }
@@ -2347,246 +2360,534 @@ struct PortraitPianoPage: View {
     }
 }
 
+struct HardwareBackButton: View {
+    var title: String
+    var action: () -> Void
+
+    var body: some View {
+        HardwareClick(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .black))
+                Text(title)
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+            }
+            .foregroundStyle(Color(hex: "1A1208"))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(LinearGradient(colors: [Color(hex: "F4B351"), Color(hex: "D49339")], startPoint: .top, endPoint: .bottom))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.7), Color(hex: "8A5A1E")], startPoint: .top, endPoint: .bottom), lineWidth: 1.2)
+            )
+            .shadow(color: .black.opacity(0.5), radius: 2, y: 2)
+        }
+    }
+}
+
+struct HardwareMilledButton: View {
+    var title: String
+    var system: String?
+    var lit: Bool = false
+    var action: () -> Void
+
+    var body: some View {
+        HardwareClick(action: action) {
+            HStack(spacing: 4) {
+                if let system {
+                    Image(systemName: system).font(.system(size: 11, weight: .bold))
+                }
+                if title.isEmpty == false {
+                    Text(title).font(.system(size: 11, weight: .heavy, design: .rounded))
+                }
+            }
+            .foregroundStyle(lit ? Color(hex: "1A1208") : Color(hex: "E8EDF4"))
+            .padding(.horizontal, title.isEmpty ? 0 : 10)
+            .frame(minWidth: title.isEmpty ? 28 : 0, minHeight: 30)
+            .background(
+                LinearGradient(
+                    colors: lit ? [Color(hex: "F4B351"), Color(hex: "D49339")] : [Color(hex: "3A414C"), Color(hex: "1A1E26")],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 1, y: 1)
+        }
+    }
+}
+
+struct HardwareChassis: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(hex: "14181F"), Color(hex: "0D0F13")], startPoint: .top, endPoint: .bottom)
+            VStack(spacing: 3) {
+                ForEach(0..<80, id: \.self) { index in
+                    Rectangle().fill(Color.white.opacity(index % 2 == 0 ? 0.025 : 0.008)).frame(height: 1)
+                }
+            }
+            VStack {
+                HStack { HardwareScrew(); Spacer(); HardwareScrew() }
+                Spacer()
+                HStack { HardwareScrew(); Spacer(); HardwareScrew() }
+            }
+            .padding(8)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct HardwareScrew: View {
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: [Color(hex: "D5DCE6"), Color(hex: "6E7580")], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: 9, height: 9)
+            .overlay(Rectangle().fill(Color.black.opacity(0.75)).frame(width: 6, height: 1))
+            .shadow(color: .black.opacity(0.6), radius: 1, y: 1)
+    }
+}
+
+private struct SynthDisplayScreen: View {
+    var patch: PianoBank
+    var accent: Color
+    var live: Bool
+    var filter: Double
+    var reverb: Double
+    var held: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("PIANO")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(accent)
+                Spacer()
+                Text(live ? "LIVE" : "READY")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+            PianoOLEDTrace(accent: accent, attack: patch.attack, live: live)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(hex: "03060B"))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            HStack {
+                Text(patch.name).font(.system(size: 11, weight: .bold)).lineLimit(1)
+                Spacer()
+                Text("V:\(held)").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(accent)
+                Text("FLT \(Int(filter * 100))%").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(Color(hex: "38F2FF"))
+                Text("SPC \(Int(reverb * 100))%").font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(Color(hex: "38F2FF"))
+            }
+            .foregroundStyle(.white)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "C5CCD6"), Color(hex: "8A909A"), Color(hex: "B7BEC8")], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.black.opacity(0.55), lineWidth: 3))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1).padding(5))
+    }
+}
+
+struct MetallicFader: View {
+    var title: String
+    @Binding var value: Double
+    var readout: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                Spacer()
+                Text(readout)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: "38F2FF"))
+            }
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                let x = min(width - 18, max(0, width * value - 9))
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(hex: "07090C"))
+                        .frame(height: 8)
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(hex: "F2F5F8"), Color(hex: "9AA1AB"), Color(hex: "D5DCE4")], startPoint: .top, endPoint: .bottom))
+                        .frame(width: 18, height: 26)
+                        .overlay {
+                            VStack(spacing: 2) {
+                                ForEach(0..<4, id: \.self) { _ in
+                                    Rectangle().fill(Color.black.opacity(0.35)).frame(width: 10, height: 1)
+                                }
+                            }
+                        }
+                        .shadow(color: .black.opacity(0.45), radius: 1, y: 1)
+                        .offset(x: x)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            value = min(1, max(0, drag.location.x / width))
+                        }
+                )
+            }
+            .frame(height: 28)
+        }
+    }
+}
+
+struct ModWheelSection: View {
+    @Binding var tune: Double
+    @Binding var mod: Double
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                HardwareScrew()
+                Spacer()
+                HardwareScrew()
+            }
+            HStack(spacing: 8) {
+                wheel("TUNE", value: $tune, spring: true)
+                wheel("MOD", value: $mod, spring: false)
+            }
+            .frame(maxHeight: .infinity)
+            PianoTransposeButtons()
+        }
+        .padding(8)
+        .frame(width: 148)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "232830"), Color(hex: "12151A")], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private func wheel(_ title: String, value: Binding<Double>, spring: Bool) -> some View {
+        VStack(spacing: 4) {
+            Text(title).font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(Color.white.opacity(0.5))
+            WideWheel(value: value, spring: spring)
+        }
+    }
+}
+
+struct HardwarePianoKeyboard: View {
+    var octave: Int
+    var showLabels: Bool
+    var accent: Color
+    var quickLabels: [Int: String] = [:]
+    var onPress: (Int, Float) -> Void
+    var onRelease: (Int) -> Void
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack {
+                HardwareScrew()
+                Spacer()
+                HardwareScrew()
+            }
+            PianoKeyboard(octave: octave, span: 24, showLabels: showLabels, quickLabels: quickLabels, onPress: onPress, onRelease: onRelease)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minHeight: 168)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            HStack {
+                HardwareScrew()
+                Spacer()
+                HardwareScrew()
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "B7BEC8"), Color(hex: "6E7580"), Color(hex: "9AA1AB")], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(accent.opacity(0.55), lineWidth: 1.2))
+    }
+}
+
+struct BankPopupView: View {
+    @Environment(CoachStore.self) private var store
+    var accent: Color
+    var onClose: () -> Void
+    var onCredits: () -> Void
+
+    private var shown: [PianoBank] {
+        pianoBanks(store).filter { store.pianoCategory == "All" || $0.category == store.pianoCategory }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("BANK")
+                    .font(.system(size: 11, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(Color(hex: "F4B351"))
+                Spacer()
+                HardwareMilledButton(title: "", system: "xmark", action: onClose)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(PianoBank.categories, id: \.self) { name in
+                        let on = store.pianoCategory == name
+                        HardwareClick { store.pianoCategory = name } label: {
+                            Text(name)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(on ? .black : .white.opacity(0.8))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(on ? Color(hex: "F4B351") : Color(hex: "1A1E26"), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                        }
+                    }
+                    HardwareClick(action: onCredits) {
+                        Text("Credits")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color(hex: "38F2FF"), in: Capsule())
+                    }
+                }
+            }
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                    ForEach(shown) { item in
+                        let on = store.pianoPatch == item.name
+                        HardwareClick {
+                            store.pianoPatch = item.name
+                            store.pianoFilter = item.filter
+                            store.pianoReverb = item.reverb
+                            store.playPiano(midi: (store.pianoOctave + 1) * 12 + 12, velocity: 0.5)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(item.license.isEmpty ? "#\(item.code)" : item.license)
+                                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Circle().fill(Color(hex: item.accent)).frame(width: 6, height: 6).shadow(color: Color(hex: item.accent), radius: on ? 4 : 0)
+                                }
+                                Text(item.shortName).font(.system(size: 10, weight: .bold)).lineLimit(2)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                            .background(
+                                LinearGradient(colors: [Color(hex: "242A34"), Color(hex: "12161C")], startPoint: .top, endPoint: .bottom),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(on ? accent : Color.white.opacity(0.1), lineWidth: on ? 1.6 : 1)
+                            )
+                            .shadow(color: on ? accent.opacity(0.45) : .clear, radius: 6)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 460, height: 320)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "1C2129"), Color(hex: "0D0F13")], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color(hex: "8A909A"), lineWidth: 1.4))
+        .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
+    }
+}
+
 struct PianoPage: View {
     @Environment(CoachStore.self) private var store
-    @State private var pitchWheel = 0.5
-    @State private var modWheel = 0.14
     @State private var showCredits = false
     @State private var showMetro = false
     @State private var showChannel = false
-    @State private var showBanks = true
-    private var patch: PianoBank { PianoBank.catalog.first { $0.name == store.pianoPatch } ?? PianoBank.catalog[0] }
+    @State private var showBanks = false
+    @State private var showPageMenu = false
+    private var patch: PianoBank { pianoBanks(store).first { $0.name == store.pianoPatch } ?? PianoBank.catalog[0] }
     private var accent: Color { Color(hex: patch.accent) }
     private var playing: Bool { store.playingBeatId != nil }
-    private var beatLED: Int { Int(max(0, store.playhead - 1) * 4) % 4 }
     private var midiCount: Int {
         store.tracks.filter { $0.id == "trk-piano" || $0.id.hasPrefix("trk-inst-") }.reduce(0) { $0 + $1.clips.reduce(0) { $0 + $1.notes.count } }
     }
-    private var laneOrigin: Double { floor(max(0, store.playhead - 1) / 4) * 4 + 1 }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            HStack(alignment: .top, spacing: 8) {
-            if showChannel {
-                widePianoStrip
-                    .frame(width: 132)
-                    .frame(maxHeight: .infinity)
-            }
-            VStack(spacing: 7) {
-                wideTransport
-                    .padding(.leading, 86)
-                HStack(spacing: 8) {
-                    wideOLED.frame(maxWidth: .infinity)
-                    wideBanks.frame(maxWidth: .infinity)
-                    wideLane.frame(maxWidth: .infinity)
+            HardwareChassis()
+            HStack(alignment: .top, spacing: 10) {
+                if showChannel {
+                    widePianoStrip
+                        .frame(width: 132)
+                        .frame(maxHeight: .infinity)
                 }
-                .frame(maxHeight: 132)
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        WideWheel(value: $pitchWheel, spring: true)
-                        WideWheel(value: $modWheel, spring: false)
+                GeometryReader { geo in
+                    let half = geo.size.height / 2
+                    VStack(spacing: 8) {
+                        VStack(spacing: 8) {
+                            hardwareHeader
+                            HStack(alignment: .top, spacing: 10) {
+                                SynthDisplayScreen(patch: patch, accent: accent, live: store.pianoHeld > 0, filter: store.pianoFilter, reverb: store.pianoReverb, held: store.pianoHeld)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                controlBay
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(height: half)
+                        VStack(spacing: 6) {
+                            #if os(macOS)
+                            if store.padQuickKeys {
+                                ComputerKeyStrip()
+                            }
+                            #endif
+                            HardwarePianoKeyboard(
+                                octave: store.pianoOctave,
+                                showLabels: true,
+                                accent: accent,
+                                quickLabels: store.padQuickKeys ? PianoQuickKeys.labels : [:]
+                            ) { midi, velocity in
+                                store.playPiano(midi: midi, velocity: velocity, hold: true)
+                            } onRelease: { midi in
+                                store.releasePiano(midi: midi)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(6)
-                    .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(PianoLook.line, lineWidth: 1))
-                    PianoKeyboard(octave: store.pianoOctave, span: 24, showLabels: store.pianoLabels) { midi, velocity in
-                        store.playPiano(midi: midi, velocity: velocity)
-                    } onRelease: { midi in
-                        store.releasePiano(midi: midi)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.8), lineWidth: 1.2))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(1)
             }
+            .padding(12)
+            if showBanks {
+                BankPopupView(accent: accent, onClose: { showBanks = false }, onCredits: { showCredits = true })
+                    .padding(.top, 56)
+                    .padding(.trailing, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
-            pianoReturnButton
-                .padding(.leading, 8)
-                .padding(.top, 6)
+            if showPageMenu {
+                RMPadMenuPanel { showPageMenu = false }
+                    .padding(.top, 52)
+                    .padding(.leading, 14)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(PianoLook.chassis)
         .onAppear { store.ensurePianoTrack() }
         .sheet(isPresented: $showCredits) { SoundLicenseCredits() }
         .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
     }
 
-    private var pianoReturnButton: some View {
-        Button { store.closePianoScreen() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left")
-                Text(store.padSession || store.pianoFromPad ? "RMPad" : "Back")
+    private var hardwareHeader: some View {
+        HStack(spacing: 10) {
+            RMPadMenuButton(open: $showPageMenu)
+            HardwareBackButton(title: store.padSession || store.pianoFromPad ? "RMPad" : "Back") {
+                store.closePianoScreen()
             }
-            .font(.system(size: 12, weight: .heavy, design: .rounded))
-            .foregroundStyle(.black)
+            #if os(macOS)
+            ComputerKeyboardButton()
+            #endif
+            HardwareMilledButton(title: "Metro", system: "metronome", lit: store.clickOn) {
+                showMetro = true
+            }
+            SessionPeakBar(full: true, onClear: { store.clearClips() })
+                .frame(minWidth: 460, idealWidth: 640, maxWidth: 760)
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+            HardwareMilledButton(title: "Arr", system: "chevron.right", lit: store.showPadArrangement && store.showPadGroupMixer == false) {
+                openPadTools(mixer: false)
+            }
+            HardwareMilledButton(title: "Mix", system: nil, lit: store.showPadGroupMixer) {
+                openPadTools(mixer: true)
+            }
+            HardwareMilledButton(title: "", system: "xmark") { store.closePianoToArrangement() }
+            HStack(spacing: 6) {
+                Circle().fill(accent).frame(width: 7, height: 7).shadow(color: accent, radius: 4)
+                Text(patch.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(.white)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.coachAmber, in: Capsule())
+            .background(Color(hex: "10141A"), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color(hex: "F4B351").opacity(0.7), lineWidth: 1))
+            HardwareMilledButton(title: "BANK", system: nil, lit: showBanks) { showBanks.toggle() }
+            HardwareMilledButton(title: playing ? "" : "", system: playing ? "pause.fill" : "play.fill", lit: playing) {
+                store.toggleArrangement()
+            }
+            HardwareMilledButton(title: "Q:\(store.quantizeLabel)", system: nil, lit: store.quantizeDivision != nil) {
+                store.cycleQuantize()
+            }
+            TransportLEDStrip(accent: Color(hex: "F4B351"), showTitle: false)
+                .frame(minWidth: 210)
+            }
+            }
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
-    private var wideTransport: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.showPadArrangement.toggle() }
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: store.showPadArrangement ? "chevron.down" : "chevron.right")
-                    Text("Arr")
-                }
-                .font(.system(size: 10, weight: .heavy, design: .rounded))
-                .foregroundStyle(store.showPadArrangement ? .black : PianoLook.text)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(store.showPadArrangement ? Color.coachAmber : PianoLook.elevated, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Button { store.closePianoToArrangement() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            HStack(spacing: 7) {
-                Circle().fill(accent).frame(width: 6, height: 6).shadow(color: accent, radius: 4)
-                Text(patch.name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                Text("\(midiCount) MIDI")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(accent.opacity(0.14), in: Capsule())
-            }
-            .foregroundStyle(PianoLook.text)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(PianoLook.panel, in: Capsule())
-            .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                wideBtn("backward.end.fill", on: false) { store.stopTransport(rewind: true) }
-                wideBtn(playing ? "pause.fill" : "play.fill", on: playing) { store.toggleArrangement() }
-                wideBtn("circle.fill", on: store.isRecording, tint: PianoLook.rec) { store.toggleRecord() }
-                wideBtn("repeat", on: store.loopOn) { store.loopOn.toggle() }
-                    .contextMenu {
-                        Button("4 Bar Loop") { store.setLoopLength(4) }
-                        Button("8 Bar Loop") { store.setLoopLength(8) }
-                        Button(store.loopOn ? "Loop Off" : "Loop On") { store.loopOn.toggle() }
-                    }
-                wideBtn("metronome.fill", on: store.clickOn) { showMetro = true }
-                wideBtn("chevron.down", on: false) { store.nudgeOctave(-1) }
-                wideBtn("chevron.up", on: false) { store.nudgeOctave(1) }
-                Button { store.cycleQuantize() } label: {
-                    Text("Q:\(store.quantizeLabel)")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(store.quantizeDivision == nil ? PianoLook.muted : accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(PianoLook.control, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(store.quantizeDivision == nil ? PianoLook.line : accent.opacity(0.65), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                HStack(spacing: 6) {
-                    Text(CoachFormat.barClock(store.playhead, bars: store.songBars))
-                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    HStack(spacing: 2.5) {
-                        ForEach(0..<4, id: \.self) { beat in
-                            Circle().fill(playing && beatLED == beat ? accent : Color.white.opacity(0.16)).frame(width: 4, height: 4)
-                        }
-                    }
-                }
-                .foregroundStyle(PianoLook.text)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(PianoLook.oled, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PianoLook.line, lineWidth: 1))
-                HStack(spacing: 6) {
-                    Button { store.nudgeTempo(-1) } label: { Image(systemName: "minus").font(.system(size: 9, weight: .bold)) }
-                    Text("\(store.bpm)").font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                    Button { store.nudgeTempo(1) } label: { Image(systemName: "plus").font(.system(size: 9, weight: .bold)) }
-                }
-                .foregroundStyle(PianoLook.text)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(PianoLook.control, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PianoLook.line, lineWidth: 1))
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(PianoLook.line, lineWidth: 1))
-            Spacer(minLength: 4)
-            HStack(spacing: 6) {
-                Button { store.nudgeOctave(-1) } label: { Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)) }
-                Text("C\(store.pianoOctave)-C\(store.pianoOctave + 2)")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                Button { store.nudgeOctave(1) } label: { Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold)) }
-                widePill("SUS", store.pianoSustain) { store.pianoSustain.toggle() }
-                widePill("LBL", store.pianoLabels) { store.pianoLabels.toggle() }
-            }
-            .foregroundStyle(PianoLook.text)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(PianoLook.line, lineWidth: 1))
-        }
-        }
-    }
-
-    private var wideOLED: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text(patch.category.uppercased())
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(accent.opacity(0.14), in: Capsule())
-                Text("#\(patch.code)").font(.system(size: 9.5, weight: .bold, design: .monospaced)).foregroundStyle(PianoLook.muted)
-                Text(patch.name).font(.system(size: 11, weight: .bold)).lineLimit(1)
-                Spacer(minLength: 2)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showChannel.toggle() }
-                } label: {
-                    Text("CH")
-                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(showChannel ? .black : accent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(showChannel ? accent : accent.opacity(0.14), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                Text("SYNCED").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(accent)
-            }
-            .foregroundStyle(PianoLook.text)
-            PianoOLEDTrace(accent: accent, attack: patch.attack, live: store.pianoHeld > 0)
-                .background(PianoLook.oled)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .topTrailing) {
-                    Text(store.pianoHeld == 0 ? "IDLE • ADSR" : "LIVE • ADSR")
-                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(PianoLook.muted)
-                        .padding(6)
-                }
+    private var controlBay: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            MetallicFader(title: "FILTER CUTOFF", value: Binding(get: { store.pianoFilter }, set: { store.pianoFilter = $0 }), readout: "\(Int(store.pianoFilter * 100))%")
+            MetallicFader(title: "REVERB MIX", value: Binding(get: { store.pianoReverb }, set: { store.pianoReverb = $0 }), readout: "\(Int(store.pianoReverb * 100))%")
             HStack {
-                Text(store.pianoHeld > 0 ? "LIVE" : "READY • — Hz")
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(accent)
+                Text("4-BAR MIDI")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                Text(store.quantizeLabel)
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: "38F2FF"))
+                Text("\(store.bpm) BPM")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color(hex: "F4B351"))
                 Spacer()
-                Text("FLT \(Int(store.pianoFilter * 100))%").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(PianoLook.muted)
-                Text("SPC \(Int(store.pianoReverb * 100))%").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(PianoLook.muted)
+                HardwareMilledButton(title: "Clear", system: nil) { store.clearPianoLane() }
+            }
+            GeometryReader { geo in
+                let barW = geo.size.width / 4
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 8).fill(Color(hex: "07090C"))
+                    TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { _ in
+                        let origin = floor(max(0, store.playhead - 1) / 4) * 4 + 1
+                        PianoLaneHits(origin: origin, span: 4)
+                            .padding(.top, 8)
+                        Rectangle()
+                            .fill(Color(hex: "38F2FF"))
+                            .frame(width: 1.5, height: geo.size.height)
+                            .offset(x: CGFloat(store.playhead - origin) * barW)
+                    }
+                }
+            }
+            .frame(minHeight: 54)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: "1A1F27"), Color(hex: "10141A")], startPoint: .top, endPoint: .bottom))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+    }
+
+    private func openPadTools(mixer: Bool) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            let showing = store.showPadArrangement && store.showPadGroupMixer == mixer
+            if showing {
+                store.showPadArrangement = false
+                store.showPadGroupMixer = false
+            } else {
+                store.showPadArrangement = true
+                store.showPadGroupMixer = mixer
+                store.ensurePadTracks()
             }
         }
-        .padding(8)
-        .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(PianoLook.line, lineWidth: 1))
     }
 
     private var widePianoStrip: some View {
@@ -2606,156 +2907,6 @@ struct PianoPage: View {
         )
     }
 
-    private var wideBanks: some View {
-        let shown = PianoBank.catalog.filter { store.pianoCategory == "All" || $0.category == store.pianoCategory }
-        return VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Text("BANK")
-                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(PianoLook.muted)
-                Spacer(minLength: 0)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { showBanks.toggle() }
-                } label: {
-                    Image(systemName: showBanks ? "xmark" : "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(PianoLook.text)
-                        .frame(width: 22, height: 22)
-                        .background(PianoLook.control, in: Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            if showBanks {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(PianoBank.categories, id: \.self) { name in
-                        let on = store.pianoCategory == name
-                        Button { store.pianoCategory = name } label: {
-                            Text(name)
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(on ? .black : PianoLook.muted)
-                                .padding(.horizontal, 7.5)
-                                .padding(.vertical, 3.5)
-                                .background(on ? PianoLook.text : PianoLook.control, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Button { showCredits = true } label: {
-                        Text("Credits")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3.5)
-                            .background(PianoLook.text, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-                ForEach(shown) { item in
-                    let on = store.pianoPatch == item.name
-                    Button {
-                        store.pianoPatch = item.name
-                        store.pianoFilter = item.filter
-                        store.pianoReverb = item.reverb
-                        store.playPiano(midi: (store.pianoOctave + 1) * 12 + 12, velocity: 0.5)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(item.license.isEmpty ? "#\(item.code)" : item.license)
-                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                Circle().fill(Color(hex: item.accent)).frame(width: 5.5, height: 5.5)
-                            }
-                            Text(item.shortName).font(.system(size: 8.5, weight: .bold)).lineLimit(2)
-                        }
-                        .foregroundStyle(on ? PianoLook.text : PianoLook.muted)
-                        .padding(6)
-                        .frame(height: 52, alignment: .leading)
-                        .background(on ? accent.opacity(0.22) : PianoLook.elevated, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? accent : PianoLook.line, lineWidth: on ? 1.2 : 0.8))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            }
-        }
-        .padding(8)
-        .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(PianoLook.line, lineWidth: 1))
-    }
-
-    private var wideLane: some View {
-        VStack(spacing: 5) {
-            wideSlider("FILTER CUTOFF", store.pianoFilter) { store.pianoFilter = $0 }
-            wideSlider("REVERB MIX", store.pianoReverb) { store.pianoReverb = $0 }
-            HStack {
-                Text("4-BAR MIDI  ·  \(store.quantizeLabel)  ·  \(store.bpm) BPM")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundStyle(PianoLook.muted)
-                Spacer()
-                Button("Clear") { store.clearPianoLane() }
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(PianoLook.muted)
-            }
-            GeometryReader { geo in
-                let barW = geo.size.width / 4
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 7).fill(PianoLook.oled)
-                    ForEach(0..<4, id: \.self) { bar in
-                        Text("\(Int(laneOrigin) - 1 + bar)")
-                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(PianoLook.muted)
-                            .frame(width: barW, alignment: .leading)
-                            .offset(x: CGFloat(bar) * barW, y: 2)
-                    }
-                    PianoLaneHits(origin: laneOrigin, span: 4)
-                        .padding(.top, 12)
-                    Rectangle()
-                        .fill(Color.white)
-                        .frame(width: 1.5, height: geo.size.height)
-                        .offset(x: CGFloat(store.playhead - laneOrigin) * barW)
-                }
-            }
-        }
-        .padding(8)
-        .background(PianoLook.panel, in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(PianoLook.line, lineWidth: 1))
-    }
-
-    private func wideBtn(_ icon: String, on: Bool, tint: Color = PianoLook.text, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(on ? tint : PianoLook.muted)
-                .frame(width: 24, height: 24)
-                .background(on ? tint.opacity(0.16) : PianoLook.control, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? tint : PianoLook.line, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func widePill(_ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                .foregroundStyle(on ? accent : PianoLook.muted)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(on ? accent.opacity(0.14) : PianoLook.control, in: Capsule())
-                .overlay(Capsule().stroke(on ? accent : PianoLook.line, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func wideSlider(_ title: String, _ value: Double, set: @escaping (Double) -> Void) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(PianoLook.muted).frame(width: 86, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: set), in: 0...1).tint(accent)
-            Text("\(Int(value * 100))%").font(.system(size: 8.5, weight: .bold, design: .monospaced)).foregroundStyle(accent).frame(width: 32, alignment: .trailing)
-        }
-    }
 }
 
 private struct WideWheel: View {
@@ -2763,6 +2914,39 @@ private struct WideWheel: View {
     var spring: Bool
 
     var body: some View {
+        #if os(macOS)
+        // Buttons + slider stay responsive on Mac; DragGesture on tall wheels often ate clicks.
+        VStack(spacing: 4) {
+            Button { value = min(1, value + 0.05) } label: {
+                Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 6).fill(PianoLook.oled).overlay(RoundedRectangle(cornerRadius: 6).stroke(PianoLook.line, lineWidth: 1))
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(hex: "38F2FF").opacity(0.85))
+                        .frame(width: geo.size.width - 6, height: max(8, geo.size.height * value))
+                        .padding(.horizontal, 3)
+                        .padding(.bottom, 3)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    value = 1 - min(1, max(0, location.y / max(1, geo.size.height)))
+                    if spring { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { value = 0.5 } }
+                }
+            }
+            Button {
+                if spring { value = 0.5 } else { value = max(0, value - 0.05) }
+            } label: {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(PianoLook.text)
+        .frame(width: 28)
+        .frame(maxHeight: .infinity)
+        #else
         GeometryReader { geo in
             ZStack {
                 RoundedRectangle(cornerRadius: 6).fill(PianoLook.oled).overlay(RoundedRectangle(cornerRadius: 6).stroke(PianoLook.line, lineWidth: 1))
@@ -2779,6 +2963,7 @@ private struct WideWheel: View {
             })
         }
         .frame(width: 24)
+        #endif
     }
 }
 
@@ -2788,7 +2973,7 @@ private struct PianoOLEDTrace: View {
     var live: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: live ? 1.0 / 12.0 : 1.0 / 4.0)) { timeline in
             Canvas { ctx, size in
                 draw(ctx, size, time: timeline.date.timeIntervalSinceReferenceDate)
             }
@@ -2829,10 +3014,12 @@ private struct PianoOLEDTrace: View {
     }
 }
 
+#if os(iOS)
 private struct PianoKeyboard: UIViewRepresentable {
     var octave: Int
     var span: Int
     var showLabels: Bool
+    var quickLabels: [Int: String] = [:]
     var onPress: (Int, Float) -> Void
     var onRelease: (Int) -> Void
 
@@ -2982,10 +3169,109 @@ private final class PianoKeybed: UIView {
     }
 }
 
+#elseif os(macOS)
+private struct PianoKeyboard: View {
+    var octave: Int
+    var span: Int
+    var showLabels: Bool
+    /// Optional computer-key labels (Quick Keys map) shown on white keys.
+    var quickLabels: [Int: String] = [:]
+    var onPress: (Int, Float) -> Void
+    var onRelease: (Int) -> Void
+    @State private var heldNotes = Set<Int>()
+
+    private var whites: [Int] { [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24].filter { $0 <= span } }
+    private var blacks: [(semi: Int, after: Int)] {
+        [(1, 0), (3, 1), (6, 3), (8, 4), (10, 5), (13, 7), (15, 8), (18, 10), (20, 11), (22, 12)].filter { $0.semi <= span }
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = CGFloat(max(whites.count, 1))
+            let width = max(18, (geo.size.width - 8) / count)
+            let bedWidth = width * count
+            let keyHeight = geo.size.height
+            let originX = max(6, (geo.size.width - bedWidth) / 2)
+            let originY = max(0, geo.size.height - keyHeight)
+            let base = (octave + 1) * 12
+            ZStack(alignment: .topLeading) {
+                Color(red: 0.04, green: 0.05, blue: 0.07)
+                    .frame(width: bedWidth + 8, height: keyHeight)
+                    .offset(x: originX - 4, y: originY)
+                HStack(spacing: 0) {
+                    ForEach(Array(whites.enumerated()), id: \.offset) { index, semi in
+                        let midi = base + semi
+                        let down = heldNotes.contains(midi)
+                        let note = ["C", "D", "E", "F", "G", "A", "B"][index % 7]
+                        let label: String = {
+                            if let quick = quickLabels[semi] { return quick.uppercased() }
+                            if note == "C" { return "C\(midi / 12 - 1)" }
+                            return showLabels ? note : ""
+                        }()
+                        keySurface(midi: midi, down: down, velocity: 0.85) {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(down ? Color.white.opacity(0.76) : Color.white)
+                                .overlay(alignment: .bottom) {
+                                    Text(label)
+                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(down ? Color.black : Color.gray)
+                                        .padding(.bottom, 6)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 1)
+                                .padding(.top, 4)
+                                .padding(.bottom, 4)
+                                .offset(y: down ? 4 : 0)
+                                .contentShape(Rectangle())
+                        }
+                        .frame(width: width, height: keyHeight)
+                    }
+                }
+                .frame(width: bedWidth, height: keyHeight, alignment: .top)
+                .offset(x: originX, y: originY)
+                ForEach(Array(blacks.enumerated()), id: \.offset) { _, key in
+                    let midi = base + key.semi
+                    let down = heldNotes.contains(midi)
+                    let blackWidth = width * 0.58
+                    let blackHeight = keyHeight * 0.58
+                    let x = originX + CGFloat(key.after + 1) * width - blackWidth / 2
+                    keySurface(midi: midi, down: down, velocity: 0.9) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(down ? Color.white.opacity(0.34) : Color(white: 0.08))
+                            .frame(width: blackWidth, height: blackHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .offset(x: x, y: originY + (down ? 6 : 4))
+                }
+            }
+        }
+    }
+
+    /// Tap = short note; hold = sustain until mouse up.
+    private func keySurface<Content: View>(midi: Int, down: Bool, velocity: Float, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if heldNotes.insert(midi).inserted {
+                            onPress(midi, velocity)
+                        }
+                    }
+                    .onEnded { _ in
+                        if heldNotes.remove(midi) != nil {
+                            onRelease(midi)
+                        }
+                    }
+            )
+    }
+}
+#endif
+
 /// Full RMPad step page. The grid is one canvas, so the playhead does not rebuild a cell for every step.
 struct PadStepSequencer: View {
     @Environment(CoachStore.self) private var store
     @State private var barDraft = "8"
+    @State private var showPageMenu = false
     private let colors = ["E68A3E", "D94343", "8E5CE6", "3B7DDD", "38A3D1", "3CC4A8", "44BD66", "E5B84B"]
 
     var body: some View {
@@ -2994,6 +3280,13 @@ struct PadStepSequencer: View {
             timingBar
             SeqGridBoard(colors: colors)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .overlay(alignment: .topLeading) {
+            if showPageMenu {
+                RMPadMenuPanel { showPageMenu = false }
+                    .padding(.top, 52)
+                    .padding(.leading, 10)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(hex: "07080A").ignoresSafeArea())
@@ -3004,7 +3297,10 @@ struct PadStepSequencer: View {
     }
 
     private var toolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+            RMPadMenuButton(open: $showPageMenu)
+                .padding(.leading, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 Button {
                     store.showSequencer = false
@@ -3052,9 +3348,12 @@ struct PadStepSequencer: View {
                 Text("\(store.seqBars) BAR LOOP")
                     .font(.system(size: 11, weight: .heavy, design: .monospaced))
                     .foregroundStyle(Color(hex: "FACC15"))
+                SessionPeakBar(full: true, onClear: { store.clearClips() })
+                    .frame(maxWidth: 280)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            }
         }
         .background(Color(hex: "14161A"))
     }
@@ -3088,7 +3387,7 @@ struct PadStepSequencer: View {
                 .background(Color(hex: "14161A"), in: Circle())
                 .buttonStyle(.plain)
                 TextField("8", text: $barDraft)
-                    .keyboardType(.numberPad)
+                    .coachNumberPad()
                     .multilineTextAlignment(.center)
                     .font(.system(size: 14, weight: .heavy, design: .monospaced))
                     .foregroundStyle(Color(hex: "FACC15"))
@@ -3284,6 +3583,11 @@ struct SidewaysPad: View {
             PadStepSequencer()
         } else {
         VStack(spacing: 0) {
+            #if os(macOS)
+            // Never rotate the pad deck on Mac — rotation + GeometryReader ate clicks and froze the page.
+            BeatPadView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #else
             GeometryReader { geo in
                 let portrait = geo.size.height > geo.size.width
                 BeatPadView()
@@ -3296,6 +3600,7 @@ struct SidewaysPad: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+            #endif
 
             if store.showSequencer == false, store.showPadArrangement {
                 PadArrangementStrip()
@@ -3440,7 +3745,7 @@ private struct PadSampleEditor: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color(hex: "121318"))
             .navigationTitle("Edit Sound")
-            .navigationBarTitleDisplayMode(.inline)
+            .coachInlineNavTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -3634,10 +3939,11 @@ private struct PadWaveformBars: View {
     }
 }
 
+#if os(iOS)
 private struct StudioPad: UIViewRepresentable {
     var title: String
     var number: Int
-    var tint: UIColor
+    var tint: Color
     var selected: Bool
     var muted: Bool
     var pressed: Bool
@@ -3654,7 +3960,7 @@ private struct StudioPad: UIViewRepresentable {
     func updateUIView(_ uiView: StudioPadView, context: Context) {
         uiView.onPress = onPress
         uiView.onHold = onHold
-        uiView.tintColor = tint
+        uiView.tintColor = UIColor(tint)
         uiView.setTitle(title, number: number, selected: selected, muted: muted, pressed: pressed)
     }
 }
@@ -3792,6 +4098,84 @@ private final class StudioPadView: UIView {
     }
 }
 
+#elseif os(macOS)
+/// Display-only on Mac — mouse hits froze the pad page. Play with keyboard 1–8 only.
+private struct StudioPad: View {
+    var title: String
+    var number: Int
+    var tint: Color
+    var selected: Bool
+    var muted: Bool
+    var pressed: Bool
+    var onPress: (Float) -> Void
+    var onHold: () -> Void
+
+    private var samples: [CGFloat] {
+        let shapes: [[CGFloat]] = [
+            [0.12, 0.85, 0.55, 0.92, 0.45, 0.78, 0.35, 0.62, 0.28, 0.44, 0.22, 0.30, 0.16, 0.12],
+            [0.18, 0.48, 0.95, 0.72, 0.88, 0.64, 0.76, 0.52, 0.60, 0.42, 0.36, 0.25, 0.18, 0.10],
+            [0.08, 0.32, 0.98, 0.60, 0.82, 0.48, 0.65, 0.36, 0.42, 0.26, 0.20, 0.14, 0.10, 0.06],
+            [0.06, 0.92, 0.28, 0.64, 0.22, 0.45, 0.18, 0.30, 0.14, 0.20, 0.10, 0.12, 0.08, 0.05],
+            [0.06, 0.24, 0.72, 0.94, 0.54, 0.84, 0.44, 0.66, 0.34, 0.46, 0.26, 0.22, 0.14, 0.08],
+            [0.12, 0.60, 0.96, 0.78, 0.90, 0.70, 0.82, 0.60, 0.64, 0.48, 0.38, 0.28, 0.18, 0.12],
+            [0.08, 0.38, 0.96, 0.56, 0.76, 0.42, 0.58, 0.32, 0.38, 0.24, 0.18, 0.12, 0.08, 0.06],
+            [0.16, 0.54, 0.86, 0.62, 0.90, 0.58, 0.82, 0.50, 0.72, 0.42, 0.58, 0.32, 0.22, 0.12]
+        ]
+        return shapes[max(0, min(shapes.count - 1, number - 1))]
+    }
+
+    var body: some View {
+        let border = (pressed || selected) ? tint.opacity(0.95) : Color(red: 0.70, green: 0.72, blue: 0.75).opacity(0.45)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(muted ? "\(number) M" : "\(number)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 0)
+                Text("KEY \(number)")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(tint.opacity(0.85))
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                    Capsule()
+                        .fill(tint)
+                        .frame(width: 2, height: max(3, 30 * sample))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            Spacer(minLength: 0)
+            Text(title)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: pressed
+                    ? [Color(red: 0.067, green: 0.071, blue: 0.086), Color(red: 0.094, green: 0.102, blue: 0.125)]
+                    : [Color(red: 0.133, green: 0.141, blue: 0.165), Color(red: 0.082, green: 0.086, blue: 0.106), Color(red: 0.059, green: 0.063, blue: 0.078)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(border, lineWidth: pressed || selected ? 2 : 1.2)
+        )
+        .scaleEffect(pressed ? 0.985 : 1)
+        .opacity(muted ? 0.45 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture { onPress(0.9) }
+        .onLongPressGesture(minimumDuration: 0.45) { onHold() }
+    }
+}
+#endif
+
 private struct PadTransportButton: View {
     var icon: String
     var glow: Color
@@ -3799,7 +4183,7 @@ private struct PadTransportButton: View {
     var action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        HardwareClick(action: action) {
             ZStack {
                 Circle()
                     .fill(RadialGradient(colors: [Color(hex: "2A2E36"), RMC136CTheme.wellDark], center: .center, startRadius: 2, endRadius: 20))
@@ -3811,7 +4195,6 @@ private struct PadTransportButton: View {
                     .foregroundStyle(active ? glow : .white.opacity(0.85))
             }
         }
-        .buttonStyle(.plain)
     }
 }
 

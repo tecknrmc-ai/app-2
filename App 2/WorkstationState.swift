@@ -10,22 +10,6 @@ enum WorkstationPage: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum AutomationKind: String, CaseIterable, Identifiable {
-    case speed = "Speed"
-    case volume = "Volume"
-    case effect = "FX"
-
-    var id: String { rawValue }
-}
-
-enum AutomationEffect: String, CaseIterable, Identifiable {
-    case filter = "Filter"
-    case reverb = "Reverb"
-    case echo = "Echo"
-
-    var id: String { rawValue }
-}
-
 struct AutomationPoint: Identifiable {
     let id: UUID
     var position: Double
