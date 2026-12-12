@@ -80,40 +80,58 @@ final class AudioControlBus {
     let loadErrors = PassthroughSubject<String, Never>()
 
     private var bag = Set<AnyCancellable>()
-    private var meterRunning = false
+    private var meterTimer: Timer?
+    private var lastMeter = AudioMeterSample.silent
     private weak var audio: StudioAudio?
+    private var routeObserver: NSObjectProtocol?
 
     func bindMeters(to audio: StudioAudio) {
         self.audio = audio
-        guard meterRunning == false else { return }
-        meterRunning = true
-        Timer.publish(every: 1.0 / 30.0, on: .main, in: .common)
-            .autoconnect()
-            .map { [weak self] _ -> AudioMeterSample in
-                guard let audio = self?.audio else { return .silent }
-                let o = audio.outputLevels()
-                return AudioMeterSample(left: o.left, right: o.right, rms: o.rms, playing: o.playing)
+        guard meterTimer == nil else { return }
+        // Plain Timer + explicit helper avoids Combine chains that fail type-checking.
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.publishMeter()
             }
-            .removeDuplicates { a, b in
-                abs(a.left - b.left) < 0.45
-                    && abs(a.right - b.right) < 0.45
-                    && a.playing == b.playing
-            }
-            .sink { [weak self] sample in
-                self?.meters.send(sample)
-            }
-            .store(in: &bag)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        meterTimer = timer
+    }
+
+    private func publishMeter() {
+        guard let audio else {
+            meters.send(.silent)
+            return
+        }
+        let levels = audio.outputLevels()
+        let sample = AudioMeterSample(
+            left: levels.left,
+            right: levels.right,
+            rms: levels.rms,
+            playing: levels.playing
+        )
+        let same =
+            abs(sample.left - lastMeter.left) < 0.45
+            && abs(sample.right - lastMeter.right) < 0.45
+            && sample.playing == lastMeter.playing
+        guard same == false else { return }
+        lastMeter = sample
+        meters.send(sample)
     }
 
     func bindRouteChanges(onChange: @escaping () -> Void) {
         #if os(iOS)
-        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
+        guard routeObserver == nil else { return }
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
                 self?.routeChanged.send(())
                 onChange()
             }
-            .store(in: &bag)
+        }
         #endif
     }
 
@@ -122,9 +140,15 @@ final class AudioControlBus {
     }
 
     func stop() {
+        meterTimer?.invalidate()
+        meterTimer = nil
         bag.removeAll()
-        meterRunning = false
+        if let routeObserver {
+            NotificationCenter.default.removeObserver(routeObserver)
+            self.routeObserver = nil
+        }
         audio = nil
+        lastMeter = .silent
         meters.send(.silent)
     }
 }
@@ -248,7 +272,6 @@ final class ArrangementDropNSView: NSView {
         nil
     }
 
-    /// Only steal the hit while a file drag is on the pasteboard. Clicks fall through to the lanes.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if NSPasteboard(name: .drag).canReadObject(forClasses: [NSURL.self], options: options) {
@@ -322,7 +345,6 @@ struct MacPlayKeys: NSViewRepresentable {
         return KeyView(frame: .zero)
     }
 
-    /// Sits behind the page only to hear keys. It must not take clicks.
     final class KeyView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -371,16 +393,11 @@ struct MacPlayKeys: NSViewRepresentable {
             }
         }
 
-        /// Only the field editor of a focused text field should see the key.
-        /// SwiftUI leaves a text view as first responder even when nobody is typing,
-        /// and passing those keys through is what makes the Mac beep.
         private static func isTyping(_ event: NSEvent) -> Bool {
             guard let editor = event.window?.firstResponder as? NSTextView else { return false }
             return editor.isFieldEditor
         }
 
-        /// ANSI letters and digits, including the keypad, so 1–8 and the piano map
-        /// still play when the event has no character string.
         private static func musicalCharacter(_ event: NSEvent) -> String {
             if event.keyCode == 49 { return " " }
             if let raw = event.charactersIgnoringModifiers?.lowercased(), raw.count == 1,
