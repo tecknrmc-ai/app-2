@@ -189,7 +189,7 @@ struct ChannelStripState: Identifiable, Codable, Hashable {
             outputDestination: type == .master ? "Stereo Out 1-2" : "Stereo Out",
             groupName: nil,
             vcaName: nil,
-            automationMode: .read,
+            automationMode: .off,
             pan: 0,
             volumeDB: 0,
             isMuted: false,

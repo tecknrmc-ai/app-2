@@ -394,13 +394,13 @@ struct SSLChannel: Codable, Hashable {
     var release: Double = 0.35
     var range: Double = 0.3
     var fastAttack: Bool = false
-    var dynIn: Bool = true
+    var dynIn: Bool = false
     var hf: Double = 0.5
     var hmf: Double = 0.5
     var q: Double = 0.45
     var lmf: Double = 0.5
     var lf: Double = 0.5
-    var eqIn: Bool = true
+    var eqIn: Bool = false
     var eqCurve: Bool = false
     var hfShelf: Bool = true
     var lfShelf: Bool = true
@@ -409,7 +409,7 @@ struct SSLChannel: Codable, Hashable {
     var busPre: [Bool] = [false, false, false, false]
     var insertPost: Bool = true
     /// When off, the insert matrix stays out of the signal path.
-    var insertIn: Bool = true
+    var insertIn: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case hpfHz, lpfHz, filterIn, filtToDyn, dynPreEQ, eqPostIns
@@ -1044,7 +1044,7 @@ enum CoachCatalog {
 
     static func seedTracks() -> [DawTrack] {
         [
-            DawTrack(id: "trk-beat", num: "CH 01", name: "BEAT", hex: "38BDF8", faderDb: -1.5, pan: 0, mute: false, solo: false, arm: false, kind: .instrument, stereo: true, clips: [
+            DawTrack(id: "trk-beat", num: "CH 01", name: "BEAT", hex: "38BDF8", faderDb: 0, pan: 0, mute: false, solo: false, arm: false, kind: .instrument, stereo: true, clips: [
                 DawClip(id: "c-b1", startBar: 1, lenBars: 4, label: "INTRO 4B", seed: "b1"),
                 DawClip(id: "c-b2", startBar: 5, lenBars: 8, label: "HOOK / VERSE", seed: "b2"),
                 DawClip(id: "c-b3", startBar: 13, lenBars: 4, label: "OUTRO", seed: "b3")
@@ -1052,10 +1052,10 @@ enum CoachCatalog {
             DawTrack(id: "trk-lead", num: "CH 02", name: "LEAD", hex: "FF375F", faderDb: 0, pan: 0, mute: false, solo: false, arm: true, tuned: true, clips: [
                 DawClip(id: "c-v1", startBar: 5, lenBars: 4, label: "HOOK LEAD", seed: "v1")
             ]),
-            DawTrack(id: "trk-doubles", num: "CH 03", name: "DOUBLES", hex: "F59E0B", faderDb: -4.2, pan: -32, mute: false, solo: false, arm: false, clips: [
+            DawTrack(id: "trk-doubles", num: "CH 03", name: "DOUBLES", hex: "F59E0B", faderDb: 0, pan: -32, mute: false, solo: false, arm: false, clips: [
                 DawClip(id: "c-d1", startBar: 5, lenBars: 4, label: "L/R STACK", seed: "d1")
             ]),
-            DawTrack(id: "trk-adlibs", num: "CH 04", name: "AD-LIBS", hex: "A855F7", faderDb: -6, pan: 36, mute: false, solo: false, arm: false, clips: [
+            DawTrack(id: "trk-adlibs", num: "CH 04", name: "AD-LIBS", hex: "A855F7", faderDb: 0, pan: 36, mute: false, solo: false, arm: false, clips: [
                 DawClip(id: "c-a1", startBar: 6, lenBars: 2, label: "THROW", seed: "a1"),
                 DawClip(id: "c-a2", startBar: 10, lenBars: 2, label: "HYPES", seed: "a2")
             ]),

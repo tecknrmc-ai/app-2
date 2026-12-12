@@ -273,11 +273,13 @@ final class ArrangementDropNSView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // Never steal normal clicks — only file drags from Finder.
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        if NSPasteboard(name: .drag).canReadObject(forClasses: [NSURL.self], options: options) {
-            return self
+        let board = NSPasteboard(name: .drag)
+        guard board.canReadObject(forClasses: [NSURL.self], options: options) else {
+            return nil
         }
-        return nil
+        return super.hitTest(point) ?? self
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

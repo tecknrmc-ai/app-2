@@ -1028,7 +1028,8 @@ struct StripFader: View {
     var body: some View {
         GeometryReader { geo in
             let minDb: Float = -60
-            let maxDb: Float = 6
+            let maxDb: Float = 12
+            // Same span as SSLScaledFader so 0 dB matches the meter zero.
             let norm = CGFloat((db - minDb) / (maxDb - minDb))
             ZStack(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 2)
@@ -1253,6 +1254,7 @@ struct SSLChannelChassis: View {
     @State private var eqOpen = false
     @State private var auxOpen = false
     @State private var routeMenu: String?
+    @State private var openIO = false
 
     private var sync: DAWSyncCoordinator { store.sync }
     private var number: String { tone.number.isEmpty ? String(format: "CH %02d", state.trackNumber) : tone.number }
@@ -1266,7 +1268,7 @@ struct SSLChannelChassis: View {
                     ScrollView(.vertical, showsIndicators: true) {
                         VStack(spacing: 6) {
                             headerBay
-                            if showsLiveRoute { routeBay }
+                            if showsLiveRoute { ioBay }
                             inputBay
                             flowRibbon
                             filtersBay
@@ -1291,7 +1293,7 @@ struct SSLChannelChassis: View {
                             VStack(spacing: 8) {
                                 tallBay(minHeight: bay) { headerBay }
                                 if showsLiveRoute {
-                                    tallBay(minHeight: bay) { routeBay }
+                                    tallBay(minHeight: bay) { ioBay }
                                 }
                                 tallBay(minHeight: bay) { inputBay }
                                 tallBay(minHeight: bay) { flowRibbon }
@@ -1318,7 +1320,7 @@ struct SSLChannelChassis: View {
             } else {
                 VStack(spacing: 3) {
                     headerBay
-                    if showsLiveRoute { routeBay }
+                    if showsLiveRoute { ioBay }
                     inputBay
                     flowRibbon
                     filtersBay
@@ -1355,6 +1357,30 @@ struct SSLChannelChassis: View {
     }
 
     /// Vocal and external-instrument strips. IN and OUT open the live device list.
+    /// IN / OUT routing collapses so the strip starts clean. Opens on demand.
+    private var ioBay: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HardwareClick { openIO.toggle() } label: {
+                HStack(spacing: 6) {
+                    Text("IN / OUT")
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(SSLMetal.amber)
+                    Spacer(minLength: 0)
+                    Image(systemName: openIO ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(SSLMetal.slate)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                .contentShape(Rectangle())
+            }
+            if openIO {
+                routeBay
+            }
+        }
+    }
+
     private var routeBay: some View {
         let input = store.captureKind == "None" ? "No microphone" : "\(store.captureKind) · \(store.captureName)"
         let outputDevice = store.playbackDevices.first { $0.id == store.playbackDeviceID }
@@ -1477,9 +1503,17 @@ struct SSLChannelChassis: View {
                 .padding(.vertical, 1)
                 .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
-        .background(SSLMetal.bay)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        // Grey title plate so track name / CH number are easy to read.
+        .background(
+            LinearGradient(
+                colors: [Color(white: 0.28), Color(white: 0.18), Color(white: 0.14)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .overlay(Rectangle().stroke(Color.white.opacity(0.18), lineWidth: 1))
     }
 
     private var inputBay: some View {
@@ -2170,8 +2204,21 @@ struct SSLScaledFader: View {
         }
     }
 
+    /// Maps dB onto the same scale as the mark list so 0 sits on the 0 tick.
     private func position(_ db: Float) -> CGFloat {
-        CGFloat(min(1, max(0, (db + 60) / 72)))
+        let marks: [Float] = [12, 6, 0, -6, -16, -24, -36, -48, -60]
+        let clamped = min(12, max(-60, db))
+        for i in 0..<(marks.count - 1) {
+            let hi = marks[i]
+            let lo = marks[i + 1]
+            if clamped <= hi && clamped >= lo {
+                let t = (hi - clamped) / max(0.0001, hi - lo)
+                let topFrac = CGFloat(i) / CGFloat(marks.count - 1)
+                let botFrac = CGFloat(i + 1) / CGFloat(marks.count - 1)
+                return 1 - (topFrac + (botFrac - topFrac) * CGFloat(t))
+            }
+        }
+        return clamped >= 12 ? 1 : 0
     }
 }
 

@@ -288,15 +288,18 @@ struct HardwareClick<Label: View>: View {
     @State private var down = false
 
     var body: some View {
-        label()
-            .scaleEffect(down ? 0.96 : 1)
-            .opacity(down ? 0.7 : 1)
-            .animation(.easeOut(duration: 0.08), value: down)
-            .contentShape(Rectangle())
-            .onTapGesture { fire() }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default) { fire() }
+        // Button receives clicks more reliably than onTapGesture under menus/scroll/overlays.
+        Button(action: fire) {
+            label()
+                .scaleEffect(down ? 0.96 : 1)
+                .opacity(down ? 0.7 : 1)
+                .animation(.easeOut(duration: 0.08), value: down)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 
     private func fire() {

@@ -4540,6 +4540,13 @@ final class CoachStore {
         tuneKey = project.key
         tuneScale = project.scale
         tracks = project.tracks.isEmpty ? CoachCatalog.blankTracks() : project.tracks
+        // Existing saves may still have dyn/eq/insert on — force clean module buttons off.
+        for i in tracks.indices {
+            tracks[i].ssl.dynIn = false
+            tracks[i].ssl.eqIn = false
+            tracks[i].ssl.insertIn = false
+            tracks[i].ssl.filterIn = false
+        }
         if tracks.contains(where: { $0.id == selectedTrackId }) == false {
             selectedTrackId = tracks.first { $0.id != "trk-master" }?.id ?? tracks.first?.id ?? "trk-lead"
         }

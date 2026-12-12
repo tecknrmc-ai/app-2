@@ -64,7 +64,10 @@ struct StudioDeck: View {
         @Bindable var store = store
         arrangementScreen
         .foregroundStyle(.white)
-        .onAppear { store.releaseControl() }
+        .onAppear {
+            store.releaseControl()
+            store.controlHeld = false
+        }
         .sheet(isPresented: $showArrangementBank) {
             ArrangementSoundBank()
                 .environment(store)
@@ -312,6 +315,8 @@ struct StudioDeck: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .contentShape(Rectangle())
+        .zIndex(41)
     }
 
     private var tempoStepper: some View {
@@ -530,17 +535,21 @@ struct StudioDeck: View {
         let pages: [DawSub] = [.timeline, .mixer, .auv3, .lyrics]
         return HStack(spacing: 6) {
             ForEach(pages) { item in
-                Button { store.subview = item } label: {
+                HardwareClick {
+                    store.subview = item
+                    store.releaseControl()
+                } label: {
                     Text(item.label)
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(store.subview == item ? Color.black : .white.opacity(0.75))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .background(store.subview == item ? Color.coachAmber : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
+        .contentShape(Rectangle())
     }
 
     private var effectsRail: some View {
@@ -631,9 +640,11 @@ struct StudioDeck: View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 commandBar
+                    .zIndex(40)
                 studioMenu
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
+                    .zIndex(40)
                 HStack(spacing: 0) {
                     if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
                         arrangementChannelStrip
