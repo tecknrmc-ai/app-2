@@ -4,20 +4,20 @@ import Foundation
 
 /// Control-plane audio events only. Never used inside AVAudioEngine taps or render callbacks.
 /// Realtime playback stays in `StudioAudio` (imperative graph).
-struct MeterSample: Equatable {
+struct AudioMeterSample: Equatable {
     var left: Double
     var right: Double
     var rms: Double
     var playing: Bool
 
-    static let silent = MeterSample(left: -60, right: -60, rms: -60, playing: false)
+    static let silent = AudioMeterSample(left: -60, right: -60, rms: -60, playing: false)
 }
 
 /// Optional Combine bus for meters, route, and load errors.
 /// Pad hits and mix changes stay direct (`playStudioPad` / `setMix`) for lowest latency.
 @MainActor
 final class AudioControlBus {
-    let meters = CurrentValueSubject<MeterSample, Never>(.silent)
+    let meters = CurrentValueSubject<AudioMeterSample, Never>(.silent)
     let routeChanged = PassthroughSubject<Void, Never>()
     let loadErrors = PassthroughSubject<String, Never>()
 
@@ -32,10 +32,10 @@ final class AudioControlBus {
         meterRunning = true
         Timer.publish(every: 1.0 / 30.0, on: .main, in: .common)
             .autoconnect()
-            .map { [weak self] _ -> MeterSample in
+            .map { [weak self] _ -> AudioMeterSample in
                 guard let audio = self?.audio else { return .silent }
                 let o = audio.outputLevels()
-                return MeterSample(left: o.left, right: o.right, rms: o.rms, playing: o.playing)
+                return AudioMeterSample(left: o.left, right: o.right, rms: o.rms, playing: o.playing)
             }
             .removeDuplicates { a, b in
                 abs(a.left - b.left) < 0.45
@@ -48,7 +48,7 @@ final class AudioControlBus {
             .store(in: &bag)
     }
 
-    /// iOS route changes. No-op wiring on macOS beyond a manual refresh hook.
+    /// iOS route changes. Does not touch playback graph.
     func bindRouteChanges(onChange: @escaping () -> Void) {
         #if os(iOS)
         NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
