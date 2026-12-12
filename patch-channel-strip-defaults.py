@@ -6,7 +6,6 @@ import re
 # ---- CoachModels: SSL defaults + seed faders at 0 ----
 cm = Path("App 2/CoachModels.swift")
 t = cm.read_text()
-
 t2 = t.replace("var dynIn: Bool = true", "var dynIn: Bool = false", 1)
 t2 = t2.replace("var eqIn: Bool = true", "var eqIn: Bool = false", 1)
 t2 = t2.replace("var insertIn: Bool = true", "var insertIn: Bool = false", 1)
@@ -15,28 +14,22 @@ if t2 != t:
     t = t2
 else:
     print("SSL defaults already off or pattern missing")
-
-# Unity faders on seeded tracks
 t = re.sub(r"faderDb:\s*-?[0-9.]+", "faderDb: 0", t)
 print("seed faderDb set to 0")
 cm.write_text(t)
 
-# ---- ChannelStripModel: volume already 0; mute/solo false; powered can stay true for signal path ----
 csm = Path("App 2/ChannelStripModel.swift")
 if csm.exists():
     c = csm.read_text()
-    # Ensure automation starts off if present as .read
     c2 = c.replace("automationMode: .read", "automationMode: .off", 1)
     if c2 != c:
         print("automationMode default off")
         c = c2
     csm.write_text(c)
 
-# ---- RMCChannelStripView ----
 rp = Path("App 2/RMCChannelStripView.swift")
 r = rp.read_text()
 
-# 1) Grey header title bay
 old_header = '''        .padding(.horizontal, 4)
         .padding(.vertical, 3)
         .background(SSLMetal.bay)
@@ -65,7 +58,6 @@ elif "Grey title plate" in r:
 else:
     print("WARN header pattern missing")
 
-# 2) IO dropdown starting closed
 if "@State private var openIO" not in r:
     r = r.replace(
         "    @State private var routeMenu: String?\n",
@@ -74,10 +66,7 @@ if "@State private var openIO" not in r:
     )
     print("openIO state")
 
-# Replace routeBay usages in chassis body with collapsible wrapper
-# Pattern appears multiple times - use a computed property ioBay instead
 if "private var ioBay:" not in r:
-    # Insert ioBay before routeBay
     marker = "    private var routeBay: some View {"
     io_def = '''    /// IN / OUT routing collapses so the strip starts clean. Opens on demand.
     private var ioBay: some View {
@@ -107,20 +96,12 @@ if "private var ioBay:" not in r:
     if marker in r:
         r = r.replace(marker, io_def, 1)
         print("ioBay added")
-    # Use ioBay where routeBay was drawn in the main layout (not inside routeBay itself)
-    # Only replace in chassis layout lines
-    r = r.replace("{ routeBay }", "{ ioBay }")
-    r = r.replace("routeBay\n", "ioBay\n")  # careful
-    # Undo if we broke something inside routeBay definition - check
-    print("routeBay -> ioBay layout refs")
 
-# Fix accidental replace inside ioBay calling routeBay - good
-# Fix if openIO block replaced routeBay with ioBay recursively
-if "if openIO {\n                ioBay" in r:
-    r = r.replace("if openIO {\n                ioBay", "if openIO {\n                routeBay", 1)
-    print("fixed recursive ioBay")
+# Only swap layout call sites (not the routeBay definition body)
+r = r.replace("{ routeBay }", "{ ioBay }")
+r = r.replace("tallBay(minHeight: bay) { routeBay }", "tallBay(minHeight: bay) { ioBay }")
+print("layout uses ioBay")
 
-# 3) SSLScaledFader: proportional marks + exact 0 alignment; range -60...+12
 old_fader_pos = '''    private func position(_ db: Float) -> CGFloat {
         CGFloat(min(1, max(0, (db + 60) / 72)))
     }
@@ -129,7 +110,6 @@ new_fader_pos = '''    /// Maps dB onto the same scale as the mark list so 0 sit
     private func position(_ db: Float) -> CGFloat {
         let marks: [Float] = [12, 6, 0, -6, -16, -24, -36, -48, -60]
         let clamped = min(12, max(-60, db))
-        // Find segment between marks (top +12 → bottom -60).
         for i in 0..<(marks.count - 1) {
             let hi = marks[i]
             let lo = marks[i + 1]
@@ -137,7 +117,6 @@ new_fader_pos = '''    /// Maps dB onto the same scale as the mark list so 0 sit
                 let t = (hi - clamped) / max(0.0001, hi - lo)
                 let topFrac = CGFloat(i) / CGFloat(marks.count - 1)
                 let botFrac = CGFloat(i + 1) / CGFloat(marks.count - 1)
-                // position from bottom of track
                 return 1 - (topFrac + (botFrac - topFrac) * CGFloat(t))
             }
         }
@@ -150,10 +129,6 @@ if old_fader_pos in r:
 elif "Maps dB onto the same scale" in r:
     print("SSLScaledFader already aligned")
 
-# Drag mapping already uses -60 + y*72 which is linear -60...+12
-# Align drag with mark scale optionally leave linear for smooth feel
-
-# StripFader: match -60...+12 so 0 is consistent
 old_strip = '''            let minDb: Float = -60
             let maxDb: Float = 6
             let norm = CGFloat((db - minDb) / (maxDb - minDb))'''
@@ -166,5 +141,4 @@ if old_strip in r:
     print("StripFader range +12")
 
 rp.write_text(r)
-print("RMCChannelStripView written")
 print("done")
