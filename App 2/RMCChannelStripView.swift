@@ -1,4 +1,1 @@
-import SwiftUI
-import UniformTypeIdentifiers
-
-// See full file pushed from local patch; this is a marker if truncated.
+RESTORE_FROM_LOCAL_FILE_TOO_LARGE_FOR_INLINE
