@@ -2347,19 +2347,3 @@ struct SSLGRMeter: View {
         }
     }
 }
-
-
-// MARK: - High-priority drag for faders / knobs
-extension View {
-    /// Drag handler that stays above meters and decorative overlays.
-    func controlGrab(onChanged: @escaping (DragGesture.Value) -> Void) -> some View {
-        self
-            .contentShape(Rectangle())
-            .allowsHitTesting(true)
-            .zIndex(1000)
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged(onChanged)
-            )
-    }
-}
