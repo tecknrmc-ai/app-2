@@ -288,16 +288,18 @@ struct HardwareClick<Label: View>: View {
     @State private var down = false
 
     var body: some View {
-        // Button receives clicks more reliably than onTapGesture under menus/scroll/overlays.
         Button(action: fire) {
             label()
                 .scaleEffect(down ? 0.96 : 1)
                 .opacity(down ? 0.7 : 1)
                 .animation(.easeOut(duration: 0.08), value: down)
+                .frame(minWidth: 12, minHeight: 12)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .contentShape(Rectangle())
+        .allowsHitTesting(true)
+        .zIndex(1000)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -310,7 +312,33 @@ struct HardwareClick<Label: View>: View {
     }
 }
 
-/// Same tap as HardwareClick, with a short press flash. A long-press here was eating clicks.
+/// Raises controls above arrangement chrome, meters, and drop layers.
+struct CoachHitPriority: ViewModifier {
+    var rank: Double = 1000
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(true)
+            .zIndex(rank)
+            .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// Uniform button priority — above decorative / data layers.
+    func coachButtonLayer(_ rank: Double = 1000) -> some View {
+        modifier(CoachHitPriority(rank: rank))
+    }
+
+    /// Top chrome (command bar, page tabs).
+    func coachChromeLayer() -> some View {
+        modifier(CoachHitPriority(rank: 5000))
+    }
+
+    func coachFaderLayer() -> some View {
+        modifier(CoachHitPriority(rank: 1000))
+    }
+}
+
 struct PressClick<Label: View>: View {
     var action: () -> Void
     @ViewBuilder var label: () -> Label

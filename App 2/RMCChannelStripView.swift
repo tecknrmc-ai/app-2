@@ -966,7 +966,9 @@ private struct VibeFader: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
-            .controlGrab { drag in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { drag in
                 let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
                 onChange(Float(y))
             }
@@ -1012,7 +1014,9 @@ struct SSLCapKnob: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .controlGrab { drag in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { drag in
                 let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
                 onChange(Double(y))
             }
@@ -1048,7 +1052,9 @@ struct StripFader: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
-            .controlGrab { value in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { value in
                 let y = 1 - min(1, max(0, value.location.y / max(1, geo.size.height)))
                 onChange(minDb + Float(y) * (maxDb - minDb))
             }
@@ -1076,7 +1082,9 @@ struct PanDial: View {
             )
             .frame(width: 28, height: 28)
             .contentShape(Circle())
-            .controlGrab { value in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { value in
                 if origin == nil { origin = pan }
                 let next = (origin ?? pan) + Float(value.translation.width - value.translation.height) * 0.012
                 onChange(min(0.984, max(-1, next)))
@@ -1100,7 +1108,9 @@ struct SendKnob: View {
             .rotationEffect(.degrees(90))
             .frame(width: 22, height: 22)
             .contentShape(Rectangle())
-            .controlGrab { drag in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { drag in
                 if dragStart == nil { dragStart = value }
                 let travel = Float(-drag.translation.height + drag.translation.width) * 0.35
                 onChange(min(6, max(-60, (dragStart ?? value) + travel)))
@@ -1990,6 +2000,9 @@ struct SSLChannelChassis: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SSLMetal.bay)
         .overlay(Rectangle().stroke(Color.black.opacity(0.65), lineWidth: 1))
+        .contentShape(Rectangle())
+        .allowsHitTesting(true)
+        .zIndex(1000)
     }
 
     private var panReadout: String {
@@ -2095,7 +2108,9 @@ struct SSLKnob: View {
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
-            .controlGrab { drag in
+            
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { drag in
                 if origin == nil { origin = value }
                 let next = (origin ?? value) + Double(-drag.translation.height) / 80
                 onChange(min(1, max(0, next)))
@@ -2195,7 +2210,9 @@ struct SSLScaledFader: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .contentShape(Rectangle())
-                .controlGrab { drag in
+                
+            .allowsHitTesting(true)
+            .zIndex(1000).controlGrab { drag in
                     let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
                     onChange(-60 + Float(y) * 72)
                 }
@@ -2328,5 +2345,21 @@ struct SSLGRMeter: View {
                 }
             }
         }
+    }
+}
+
+
+// MARK: - High-priority drag for faders / knobs
+extension View {
+    /// Drag handler that stays above meters and decorative overlays.
+    func controlGrab(onChanged: @escaping (DragGesture.Value) -> Void) -> some View {
+        self
+            .contentShape(Rectangle())
+            .allowsHitTesting(true)
+            .zIndex(1000)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged(onChanged)
+            )
     }
 }

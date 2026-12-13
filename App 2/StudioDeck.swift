@@ -119,7 +119,7 @@ struct StudioDeck: View {
             }
         }
         .sheet(isPresented: $showBars) { barSheet }
-        .focusable()
+        .focusable(false)
         .onKeyPress(.delete) {
             guard laneNameFocused == false, renamingID == nil else { return .ignored }
             deleteFromKeyboard()
@@ -640,11 +640,17 @@ struct StudioDeck: View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 commandBar
-                    .zIndex(40)
+                    .zIndex(5000)
+                    .allowsHitTesting(true)
+                    .layoutPriority(10)
+                    .contentShape(Rectangle())
                 studioMenu
                     .padding(.horizontal, 12)
                     .padding(.top, 6)
-                    .zIndex(40)
+                    .zIndex(5000)
+                    .allowsHitTesting(true)
+                    .layoutPriority(10)
+                    .contentShape(Rectangle())
                 HStack(spacing: 0) {
                     if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
                         arrangementChannelStrip
@@ -939,18 +945,8 @@ struct StudioDeck: View {
             .contentMargins(0, for: .scrollContent)
         }
         .background(Color(red: 13/255, green: 17/255, blue: 26/255))
-        #if os(macOS)
-        .overlay {
-            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
-                store.importArrangementFiles(urls)
-                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
-        #else
+        // SwiftUI onDrop — NSView ArrangementFileDrop was intercepting Mac clicks.
         .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
-        #endif
         .overlay {
             if audioDropHover {
                 dropPreviewCard
