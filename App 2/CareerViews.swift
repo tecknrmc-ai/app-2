@@ -288,7 +288,17 @@ struct HardwareClick<Label: View>: View {
     @State private var down = false
 
     var body: some View {
-        // Plain Button — .borderless + per-control zIndex ate Mac clicks while Menus still worked.
+        #if os(macOS)
+        // AppKit host — SwiftUI Button drops mouse-ups when TimelineView meters
+        // rebuild the command bar; NSMenu still worked. Match Menu with real mouseDown.
+        MacHardwareClick(action: fire) {
+            label()
+                .scaleEffect(down ? 0.96 : 1)
+                .opacity(down ? 0.7 : 1)
+                .animation(.easeOut(duration: 0.08), value: down)
+                .frame(minWidth: 12, minHeight: 12)
+        }
+        #else
         Button(action: fire) {
             label()
                 .scaleEffect(down ? 0.96 : 1)
@@ -301,6 +311,7 @@ struct HardwareClick<Label: View>: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        #endif
     }
 
     private func fire() {
@@ -310,6 +321,89 @@ struct HardwareClick<Label: View>: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { down = false }
     }
 }
+
+#if os(macOS)
+/// Claims the click in AppKit so sibling TimelineView / observation rebuilds cannot cancel it.
+private struct MacHardwareClick<Label: View>: NSViewRepresentable {
+    var action: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    func makeNSView(context: Context) -> MacClickNSView<Label> {
+        MacClickNSView(rootView: label(), action: action)
+    }
+
+    func updateNSView(_ nsView: MacClickNSView<Label>, context: Context) {
+        nsView.action = action
+        nsView.rootView = label()
+    }
+}
+
+private final class MacClickNSView<Label: View>: NSView {
+    var action: () -> Void
+    private let host: NSHostingView<Label>
+    private var pressed = false
+
+    var rootView: Label {
+        get { host.rootView }
+        set {
+            host.rootView = newValue
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+        }
+    }
+
+    init(rootView: Label, action: @escaping () -> Void) {
+        self.action = action
+        self.host = NSHostingView(rootView: rootView)
+        super.init(frame: .zero)
+        wantsLayer = true
+        host.translatesAutoresizingMaskIntoConstraints = false
+        // Host draws only — this view owns mouse delivery.
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.topAnchor.constraint(equalTo: topAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize {
+        let size = host.fittingSize
+        return NSSize(width: max(12, size.width), height: max(12, size.height))
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        window?.makeFirstResponder(self)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        pressed = bounds.contains(local)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        let inside = bounds.contains(local)
+        if pressed && inside {
+            action()
+        }
+        pressed = false
+    }
+}
+#endif
 
 /// Raises controls above arrangement chrome, meters, and drop layers.
 struct CoachHitPriority: ViewModifier {

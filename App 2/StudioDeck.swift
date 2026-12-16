@@ -222,7 +222,8 @@ struct StudioDeck: View {
                 store.redo()
             }
             HardwareClick { showBars = true } label: {
-                TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
+                // MacHardwareClick hosts this in AppKit, so TimelineView can tick without killing the click.
+                TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { _ in
                     HStack(spacing: 10) {
                         readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
                         readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
@@ -952,8 +953,21 @@ struct StudioDeck: View {
             .contentMargins(0, for: .scrollContent)
         }
         .background(Color(red: 13/255, green: 17/255, blue: 26/255))
-        // SwiftUI onDrop — NSView ArrangementFileDrop was intercepting Mac clicks.
+        #if os(macOS)
+        // AppKit drop view returns nil from hitTest unless a Finder drag is active —
+        // SwiftUI .onDrop installs a layer that eats track / button clicks on Mac.
+        .overlay {
+            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
+                store.importArrangementFiles(urls)
+                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+            .allowsHitTesting(true)
+        }
+        #else
         .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
+        #endif
         .overlay {
             if audioDropHover {
                 dropPreviewCard

@@ -16,7 +16,8 @@ struct ControlGrab: ViewModifier {
     func body(content: Content) -> some View {
         content
             .highPriorityGesture(
-                DragGesture(minimumDistance: 0)
+                // Distance > 0 so a plain click can still reach Buttons / HardwareClick.
+                DragGesture(minimumDistance: 3)
                     .updating($grabbing) { _, state, _ in state = true }
                     .onChanged { value in
                         store.grabControl()
@@ -313,7 +314,7 @@ struct SessionPeakBar: View {
     @State private var latch = PeakLatch()
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { _ in
+        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { _ in
             let sample = sampled()
             bar(sample.meter, playback: sample.playback, mic: sample.mic)
         }
@@ -321,34 +322,39 @@ struct SessionPeakBar: View {
 
     private func bar(_ meter: MeterState, playback: Bool, mic: Bool) -> some View {
         HStack(spacing: inline ? 6 : (full ? 10 : 8)) {
-            Text(playback ? "OUT" : (mic ? "MIC" : "PK"))
-                .font(.system(size: inline ? 8 : (full ? 11 : 9), weight: .heavy, design: .monospaced))
-                .foregroundStyle(playback || mic ? Color.coachMint : .white.opacity(0.55))
-                .frame(width: inline ? 22 : (full ? 36 : 28), alignment: .leading)
-            MeterScale(meter: meter, compact: full == false)
-                .frame(minWidth: inline ? 88 : 0, maxWidth: inline ? 88 : (full ? 860 : .infinity))
-            Text(CoachFormat.dbfs(max(meter.left, meter.right)))
-                .font(.system(size: inline ? 9 : (full ? 12 : 9), weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.9))
-                .frame(width: inline ? 44 : (full ? 64 : 52), alignment: .trailing)
+            // Display-only — keep meters from eating transport clicks beside them.
+            HStack(spacing: inline ? 6 : (full ? 10 : 8)) {
+                Text(playback ? "OUT" : (mic ? "MIC" : "PK"))
+                    .font(.system(size: inline ? 8 : (full ? 11 : 9), weight: .heavy, design: .monospaced))
+                    .foregroundStyle(playback || mic ? Color.coachMint : .white.opacity(0.55))
+                    .frame(width: inline ? 22 : (full ? 36 : 28), alignment: .leading)
+                MeterScale(meter: meter, compact: full == false)
+                    .frame(minWidth: inline ? 88 : 0, maxWidth: inline ? 88 : (full ? 220 : .infinity))
+                Text(CoachFormat.dbfs(max(meter.left, meter.right)))
+                    .font(.system(size: inline ? 9 : (full ? 12 : 9), weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: inline ? 44 : (full ? 64 : 52), alignment: .trailing)
+            }
+            .allowsHitTesting(false)
             if meter.clipL || meter.clipR {
-                Button("CLIP") {
+                HardwareClick {
                     latch.clipL = false
                     latch.clipR = false
                     onClear()
+                } label: {
+                    Text("CLIP")
+                        .font(.system(size: full ? 11 : 9, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.coachRose, in: Capsule())
                 }
-                .font(.system(size: full ? 11 : 9, weight: .heavy, design: .monospaced))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.coachRose, in: Capsule())
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, inline ? 8 : (full ? 12 : 10))
         .padding(.vertical, inline ? 3 : (full ? 8 : 6))
-        .frame(maxWidth: inline ? 240 : (full ? 960 : .infinity), minHeight: inline ? 30 : (full ? 58 : 40))
-        .fixedSize(horizontal: inline, vertical: false)
+        .frame(maxWidth: inline ? 240 : (full ? 320 : .infinity), minHeight: inline ? 30 : (full ? 58 : 40))
+        .fixedSize(horizontal: inline || full, vertical: false)
         .background {
             if inline {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
