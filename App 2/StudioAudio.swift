@@ -106,9 +106,9 @@ final class StudioAudio {
 
     private var preparingGraph = false
     private var pendingCutoff: Float = 1
-    private var pendingReverb: Float = 0.24
+    private var pendingReverb: Float = 0
     private var pendingTune: Float = 0.5
-    private var pendingMod: Float = 0.14
+    private var pendingMod: Float = 0
 
     func prepareIfNeeded() {
         guard !prepared, !preparingGraph else { return }
@@ -299,7 +299,10 @@ final class StudioAudio {
         if abs(appliedCents) < 1 { appliedCents = 0 }
         timePitch.pitch = enabled ? appliedCents : 0
         timePitch.overlap = max(3, min(32, 8 + Float(formant) * 1.5))
-        plate.wetDryMix = Float(max(0, min(100, reverb)))
+        // Plate stays dry unless monitoring/recording with plate dialed in.
+        if enabled || monitor {
+            plate.wetDryMix = Float(max(0, min(100, reverb)))
+        }
     }
 
     func setMonitorGain(drive: Double, pad: Bool, open: Bool) {
@@ -444,7 +447,9 @@ final class StudioAudio {
     /// Bus 1 drives the plate as verb. Bus 2 drives it as delay. The louder send wins the mix.
     func setBusSends(verbDB: Float, delayDB: Float, extraDB: Float = -60) {
         func amount(_ db: Float) -> Float {
-            min(1, max(0, (db + 60) / 66))
+            // −60 dB and below is fully dry / send off.
+            guard db > -59.5 else { return 0 }
+            return min(1, max(0, (db + 60) / 66))
         }
         let wet = max(amount(verbDB), amount(delayDB), amount(extraDB))
         plate.wetDryMix = wet * 70
@@ -452,16 +457,19 @@ final class StudioAudio {
 
     func setStripFX(trackID: String, effect: AutomationEffect, amount: Float) {
         let amount = max(0, min(1, amount))
+        // Zero amount = tool off — do not leave a filter/EQ duck on the play path.
+        guard amount > 0.02 else {
+            stripFX.removeValue(forKey: trackID)
+            setStripRate(trackID: trackID, rate: 1)
+            applyFileBus()
+            return
+        }
         stripFX[trackID] = (effect, amount)
         switch effect {
         case .reverb, .chorus:
-            if amount > 0.02 {
-                plate.wetDryMix = max(plate.wetDryMix, amount * (effect == .chorus ? 28 : 45))
-            }
+            plate.wetDryMix = max(plate.wetDryMix, amount * (effect == .chorus ? 28 : 45))
         case .echo, .delay:
-            if amount > 0.02 {
-                plate.wetDryMix = max(plate.wetDryMix, amount * 32)
-            }
+            plate.wetDryMix = max(plate.wetDryMix, amount * 32)
             setStripRate(trackID: trackID, rate: 1)
         case .filter, .eq:
             // Mild low-pass feel via rate/timbre on the strip player.
@@ -476,20 +484,28 @@ final class StudioAudio {
     }
 
     /// Applies insert stack wetness for a track (mixer FX slots).
+    /// Dynamics / Peak Limiter are handled by `setTrackDynamics` — they must not duck strip playback here.
     func applyInsertStack(trackID: String, names: [String], amounts: [Float] = []) {
+        let colorNames = names.filter { name in
+            isCompressorName(name) == false && isLimiterName(name) == false
+        }
+        if colorNames.isEmpty {
+            stripFX.removeValue(forKey: trackID)
+            setStripRate(trackID: trackID, rate: 1)
+            applyFileBus()
+            return
+        }
         var wet: Float = 0
-        for (index, name) in names.enumerated() {
-            let amount = amounts.indices.contains(index) ? amounts[index] : 0.55
+        for (index, name) in colorNames.enumerated() {
+            let amount = amounts.indices.contains(index) ? amounts[index] : 0.35
             guard let effect = AutomationEffect(rawValue: name) else { continue }
             setStripFX(trackID: trackID, effect: effect, amount: amount)
             wet = max(wet, amount)
         }
-        if names.isEmpty {
-            stripFX.removeValue(forKey: trackID)
-        }
         if wet > 0.02 {
             plate.wetDryMix = max(plate.wetDryMix, wet * 20)
         }
+        applyFileBus()
     }
 
     /// Apple Dynamics Processor on each bus, plus Peak Limiter on the master. Third-party Audio Units attach beside them.
@@ -563,7 +579,7 @@ final class StudioAudio {
         masterDynamics = dynamics
         masterLimiter = limiter
         setDynamics(dynamics, enabled: false, amount: 0.45)
-        setLimiter(limiter, enabled: true, amount: 0.12)
+        setLimiter(limiter, enabled: false, amount: 0)
         rebuildMasterChain()
     }
 
@@ -690,7 +706,8 @@ final class StudioAudio {
         }
         if let unit = masterLimiter {
             let dyn = trackDynamics["trk-master"]
-            let limiting = dyn?.limit ?? true
+            // Limiter stays off until the user arms Peak Limiter on the master.
+            let limiting = dyn?.limit == true
             setLimiter(unit, enabled: limiting, amount: limiting ? (dyn?.amount ?? 0.2) : 0)
         }
         if let unit = pianoDynamics {
@@ -1146,7 +1163,9 @@ final class StudioAudio {
         if engine.attachedNodes.contains(timePitch) == false { engine.attach(timePitch) }
         if engine.attachedNodes.contains(plate) == false { engine.attach(plate) }
         plate.loadFactoryPreset(.largeHall2)
+        plate.wetDryMix = 0
         timePitch.rate = 1
+        timePitch.pitch = 0
         engine.connect(vocalPlayer, to: vocalMixer, format: format)
         engine.connect(vocalMixer, to: timePitch, format: format)
         engine.connect(timePitch, to: plate, format: format)
@@ -1237,7 +1256,8 @@ final class StudioAudio {
         band.frequency = hz
         band.bandwidth = 0.7
         band.gain = 0
-        band.bypass = false
+        // Fully open cutoff = bypass so the natural sample is not low-passed.
+        band.bypass = open >= 0.995
         pianoPlate.wetDryMix = max(0, min(100, pendingReverb * 100))
     }
 
@@ -1246,11 +1266,13 @@ final class StudioAudio {
         if engine.attachedNodes.contains(pianoEQ) == false { engine.attach(pianoEQ) }
         if engine.attachedNodes.contains(pianoPlate) == false { engine.attach(pianoPlate) }
         pianoPlate.loadFactoryPreset(.mediumHall)
+        pianoPlate.wetDryMix = 0
         let band = pianoEQ.bands[0]
         band.filterType = .lowPass
         band.frequency = 16000
         band.bandwidth = 0.7
-        band.bypass = false
+        band.gain = 0
+        band.bypass = true
         for node in pianoPlayers {
             if engine.attachedNodes.contains(node) == false { engine.attach(node) }
             engine.connect(node, to: pianoMixer, format: format)

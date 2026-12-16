@@ -401,9 +401,15 @@ final class DAWSyncCoordinator {
             appliedFX[state.trackID] = signature
             store.audio.setTrackDynamics(trackID: state.trackID, names: names)
             if store.tracks.contains(where: { $0.id == state.trackID }) {
-                store.audio.applyInsertStack(trackID: state.trackID, names: names.map(mappedFX))
+                // Only color with real insert FX — never map Dynamics/Limiter onto strip ducking.
+                let color = names
+                    .map(mappedFX)
+                    .filter { $0 != AutomationEffect.compressor.rawValue }
+                store.audio.applyInsertStack(trackID: state.trackID, names: color)
                 if state.highPassEnabled {
                     store.audio.setStripFX(trackID: state.trackID, effect: .filter, amount: 0.65)
+                } else {
+                    store.audio.setStripFX(trackID: state.trackID, effect: .filter, amount: 0)
                 }
             }
         }

@@ -582,7 +582,7 @@ struct StudioDeck: View {
                     .font(.system(size: 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(.purple)
                 SSLSlider(value: $store.reverb, range: 0...100, tint: .purple)
-                Text(store.tuneOn ? "Tune, formant, and plate are on the vocal path while you record and play." : "Autotune is bypassed. The plate still sits on the vocal path.")
+                Text(store.tuneOn ? "Tune, formant, and plate are on the vocal path while you record and play." : "Autotune and plate stay off until you turn them on — files play dry and full.")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)

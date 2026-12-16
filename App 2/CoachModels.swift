@@ -431,13 +431,14 @@ struct SSLChannel: Codable, Hashable {
         release = try c.decodeIfPresent(Double.self, forKey: .release) ?? 0.35
         range = try c.decodeIfPresent(Double.self, forKey: .range) ?? 0.3
         fastAttack = try c.decodeIfPresent(Bool.self, forKey: .fastAttack) ?? false
-        dynIn = try c.decodeIfPresent(Bool.self, forKey: .dynIn) ?? true
+        // Missing keys mean modules off — never revive EQ/dyn/insert from old saves.
+        dynIn = try c.decodeIfPresent(Bool.self, forKey: .dynIn) ?? false
         hf = try c.decodeIfPresent(Double.self, forKey: .hf) ?? 0.5
         hmf = try c.decodeIfPresent(Double.self, forKey: .hmf) ?? 0.5
         q = try c.decodeIfPresent(Double.self, forKey: .q) ?? 0.45
         lmf = try c.decodeIfPresent(Double.self, forKey: .lmf) ?? 0.5
         lf = try c.decodeIfPresent(Double.self, forKey: .lf) ?? 0.5
-        eqIn = try c.decodeIfPresent(Bool.self, forKey: .eqIn) ?? true
+        eqIn = try c.decodeIfPresent(Bool.self, forKey: .eqIn) ?? false
         eqCurve = try c.decodeIfPresent(Bool.self, forKey: .eqCurve) ?? false
         hfShelf = try c.decodeIfPresent(Bool.self, forKey: .hfShelf) ?? true
         lfShelf = try c.decodeIfPresent(Bool.self, forKey: .lfShelf) ?? true
@@ -445,7 +446,7 @@ struct SSLChannel: Codable, Hashable {
         bus4DB = try c.decodeIfPresent(Double.self, forKey: .bus4DB) ?? -18
         busPre = try c.decodeIfPresent([Bool].self, forKey: .busPre) ?? [false, false, false, false]
         insertPost = try c.decodeIfPresent(Bool.self, forKey: .insertPost) ?? true
-        insertIn = try c.decodeIfPresent(Bool.self, forKey: .insertIn) ?? true
+        insertIn = try c.decodeIfPresent(Bool.self, forKey: .insertIn) ?? false
     }
 
     init() {}
@@ -603,7 +604,7 @@ struct DawTrack: Identifiable, Codable, Hashable {
         mute = try container.decode(Bool.self, forKey: .mute)
         solo = try container.decode(Bool.self, forKey: .solo)
         arm = try container.decode(Bool.self, forKey: .arm)
-        tuned = try container.decodeIfPresent(Bool.self, forKey: .tuned) ?? (id == "trk-lead")
+        tuned = try container.decodeIfPresent(Bool.self, forKey: .tuned) ?? false
         if let stored = try container.decodeIfPresent(TrackKind.self, forKey: .kind) {
             kind = stored
         } else if id == "trk-master" {
@@ -1037,7 +1038,7 @@ enum CoachCatalog {
     static func blankTracks() -> [DawTrack] {
         [
             DawTrack(id: "trk-beat", num: "CH 01", name: "BEAT", hex: "38BDF8", faderDb: 0, pan: 0, mute: false, solo: false, arm: false, kind: .instrument, stereo: true, clips: []),
-            DawTrack(id: "trk-lead", num: "CH 02", name: "LEAD", hex: "FF375F", faderDb: 0, pan: 0, mute: false, solo: false, arm: true, tuned: true, kind: .vocal, clips: []),
+            DawTrack(id: "trk-lead", num: "CH 02", name: "LEAD", hex: "FF375F", faderDb: 0, pan: 0, mute: false, solo: false, arm: true, tuned: false, kind: .vocal, clips: []),
             DawTrack(id: "trk-master", num: "BUS A", name: "MASTER", hex: "10B981", faderDb: 0, pan: 0, mute: false, solo: false, arm: false, kind: .bus, stereo: true, clips: [])
         ]
     }
@@ -1049,7 +1050,7 @@ enum CoachCatalog {
                 DawClip(id: "c-b2", startBar: 5, lenBars: 8, label: "HOOK / VERSE", seed: "b2"),
                 DawClip(id: "c-b3", startBar: 13, lenBars: 4, label: "OUTRO", seed: "b3")
             ]),
-            DawTrack(id: "trk-lead", num: "CH 02", name: "LEAD", hex: "FF375F", faderDb: 0, pan: 0, mute: false, solo: false, arm: true, tuned: true, clips: [
+            DawTrack(id: "trk-lead", num: "CH 02", name: "LEAD", hex: "FF375F", faderDb: 0, pan: 0, mute: false, solo: false, arm: true, tuned: false, clips: [
                 DawClip(id: "c-v1", startBar: 5, lenBars: 4, label: "HOOK LEAD", seed: "v1")
             ]),
             DawTrack(id: "trk-doubles", num: "CH 03", name: "DOUBLES", hex: "F59E0B", faderDb: 0, pan: -32, mute: false, solo: false, arm: false, clips: [

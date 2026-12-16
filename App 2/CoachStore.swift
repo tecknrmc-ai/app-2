@@ -125,14 +125,14 @@ final class CoachStore {
         didSet { audio.setPianoPerformance(tune: Float(pianoTune), mod: Float(pianoMod)) }
     }
     /// Modulation bar 0…1 — opens filter / expression.
-    var pianoMod = 0.14 {
+    var pianoMod = 0.0 {
         didSet { audio.setPianoPerformance(tune: Float(pianoTune), mod: Float(pianoMod)) }
     }
     var pianoCategory = "All"
     var pianoFilter = 1.0 {
         didSet { audio.setPianoTone(cutoff: Float(pianoFilter), reverb: Float(pianoReverb)) }
     }
-    var pianoReverb = 0.24 {
+    var pianoReverb = 0.0 {
         didSet { audio.setPianoTone(cutoff: Float(pianoFilter), reverb: Float(pianoReverb)) }
     }
     var pianoSustain = false
@@ -205,15 +205,15 @@ final class CoachStore {
 
     var preampId = "neve-1073"
     var phantomOn = true
-    var hpfOn = true
+    var hpfOn = false
     var padOn = false
     var drive = 28.0
-    var reverb = 22.0
+    var reverb = 0.0
     var cypherIndex = 0
     var pitchMode: PitchEngine = .auv3
     var installed: [String] = ["audiotune", "pitchlock"]
     var loadedPlug = "audiotune"
-    var tuneOn = true
+    var tuneOn = false
     var tuneStrength = 80.0
     var pendingKind: TrackKind = .vocal
     var pendingStereo = false
@@ -1831,8 +1831,11 @@ final class CoachStore {
             }
             if track.insertFX.isEmpty == false {
                 audio.applyInsertStack(trackID: track.id, names: track.insertFX)
-            } else {
+            } else if fxAuto > 0.02 {
                 audio.setStripFX(trackID: track.id, effect: track.automationFX, amount: Float(fxAuto))
+            } else {
+                // No insert / no FX automation — keep the file dry and full-level.
+                audio.setStripFX(trackID: track.id, effect: track.automationFX, amount: 0)
             }
         }
     }
@@ -4546,7 +4549,15 @@ final class CoachStore {
             tracks[i].ssl.eqIn = false
             tracks[i].ssl.insertIn = false
             tracks[i].ssl.filterIn = false
+            tracks[i].tuned = false
         }
+        // Natural playback until the user arms tune / plate / HPF.
+        tuneOn = false
+        reverb = 0
+        hpfOn = false
+        pianoReverb = 0
+        audio.setBusSends(verbDB: -60, delayDB: -60, extraDB: -60)
+        audio.setTrackDynamics(trackID: "trk-master", names: [])
         if tracks.contains(where: { $0.id == selectedTrackId }) == false {
             selectedTrackId = tracks.first { $0.id != "trk-master" }?.id ?? tracks.first?.id ?? "trk-lead"
         }

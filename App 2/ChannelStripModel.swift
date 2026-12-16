@@ -178,13 +178,14 @@ struct ChannelStripState: Identifiable, Codable, Hashable {
                 InsertSlot(pluginName: nil),
                 InsertSlot(pluginName: nil),
                 InsertSlot(pluginName: nil),
-                InsertSlot(pluginName: type == .master ? "Peak Limiter" : nil)
+                // Master limiter slot exists but stays bypassed so files play full/loud until armed.
+                InsertSlot(pluginName: type == .master ? "Peak Limiter" : nil, isBypassed: true)
             ],
             sends: [
-                BusSendSlot(busIndex: 1, busName: "Verb", sendLevelDB: -12.4),
-                BusSendSlot(busIndex: 2, busName: "Delay", sendLevelDB: -18.0),
-                BusSendSlot(busIndex: 3, busName: "Par", sendLevelDB: -18.0),
-                BusSendSlot(busIndex: 4, busName: "FX", sendLevelDB: -18.0)
+                BusSendSlot(busIndex: 1, busName: "Verb", sendLevelDB: -60, isBypassed: true),
+                BusSendSlot(busIndex: 2, busName: "Delay", sendLevelDB: -60, isBypassed: true),
+                BusSendSlot(busIndex: 3, busName: "Par", sendLevelDB: -60, isBypassed: true),
+                BusSendSlot(busIndex: 4, busName: "FX", sendLevelDB: -60, isBypassed: true)
             ],
             outputDestination: type == .master ? "Stereo Out 1-2" : "Stereo Out",
             groupName: nil,
