@@ -288,6 +288,7 @@ struct HardwareClick<Label: View>: View {
     @State private var down = false
 
     var body: some View {
+        // Plain Button — .borderless + per-control zIndex ate Mac clicks while Menus still worked.
         Button(action: fire) {
             label()
                 .scaleEffect(down ? 0.96 : 1)
@@ -296,10 +297,8 @@ struct HardwareClick<Label: View>: View {
                 .frame(minWidth: 12, minHeight: 12)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .contentShape(Rectangle())
-        .allowsHitTesting(true)
-        .zIndex(1000)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }

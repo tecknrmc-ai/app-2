@@ -1011,6 +1011,8 @@ private struct LoopFilm: View {
                 FilmLayer(player: player)
             }
         }
+        // Decorative hub reel — never compete with HardwareClick / hub controls for hits.
+        .allowsHitTesting(false)
         .onAppear(perform: start)
         .onDisappear { player?.pause() }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
@@ -1074,6 +1076,9 @@ private struct FilmLayer: NSViewRepresentable {
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        // Pass clicks through so StartupFilm's onTapGesture and hub controls stay live.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func layout() {
             super.layout()

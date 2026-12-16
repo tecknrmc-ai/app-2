@@ -3843,7 +3843,6 @@ final class CoachStore {
 
     func refreshCaptureInputs() {
         let inputs = audio.captureInputs()
-        captureInputs = inputs
         let earphones = inputs.first { $0.kind == "Earphones" }
         let computer = inputs.first { $0.kind == "Computer" }
         let interface = inputs.first { $0.kind == "Interface" }
@@ -3854,18 +3853,19 @@ final class CoachStore {
         if earphones == nil { seenEarphoneID = "" }
         let manual = captureUserID.flatMap { id in inputs.first { $0.id == id } }
         let chosen = manual ?? earphones ?? computer ?? interface
-        if let chosen {
-            if selectedCaptureID != chosen.id {
-                selectedCaptureID = chosen.id
-                audio.preferCapture(chosen.id)
-            }
-            captureKind = chosen.kind
-            captureName = chosen.name
-        } else {
-            selectedCaptureID = ""
-            captureKind = "None"
-            captureName = "No microphone"
+        let nextID = chosen?.id ?? ""
+        let nextKind = chosen?.kind ?? "None"
+        let nextName = chosen?.name ?? "No microphone"
+        // Skip identical writes — refreshing every second was rebuilding the studio and eating clicks.
+        if captureInputs != inputs {
+            captureInputs = inputs
         }
+        if selectedCaptureID != nextID {
+            selectedCaptureID = nextID
+            if nextID.isEmpty == false { audio.preferCapture(nextID) }
+        }
+        if captureKind != nextKind { captureKind = nextKind }
+        if captureName != nextName { captureName = nextName }
     }
 
     func useCaptureInput(_ id: String) {

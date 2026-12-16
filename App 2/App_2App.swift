@@ -249,6 +249,8 @@ private struct MacFullScreenOnce: NSViewRepresentable {
     final class FullScreenView: NSView {
         private var armed = false
 
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard armed == false, window != nil else { return }

@@ -114,12 +114,13 @@ struct StudioDeck: View {
         }
         .task {
             while Task.isCancelled == false {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
                 store.refreshCaptureInputs()
             }
         }
         .sheet(isPresented: $showBars) { barSheet }
-        .focusable(false)
+        #if os(iOS)
+        .focusable()
         .onKeyPress(.delete) {
             guard laneNameFocused == false, renamingID == nil else { return .ignored }
             deleteFromKeyboard()
@@ -149,6 +150,7 @@ struct StudioDeck: View {
             applyStudioNumberKey(key)
             return .handled
         }
+        #endif
         .onChange(of: store.studioNumberKey) { _, key in
             guard key > 0 else { return }
             applyStudioNumberKey(key)
@@ -637,23 +639,21 @@ struct StudioDeck: View {
     }
 
     private var arrangementScreen: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                commandBar
-                    .zIndex(5000)
-                    .allowsHitTesting(true)
-                    .layoutPriority(10)
-                    .contentShape(Rectangle())
-                studioMenu
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-                    .zIndex(5000)
-                    .allowsHitTesting(true)
-                    .layoutPriority(10)
-                    .contentShape(Rectangle())
+        VStack(spacing: 0) {
+            commandBar
+                .zIndex(20)
+                .allowsHitTesting(true)
+            studioMenu
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
+                .zIndex(20)
+                .allowsHitTesting(true)
+            GeometryReader { geo in
                 HStack(spacing: 0) {
                     if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
                         arrangementChannelStrip
+                            .zIndex(2)
                     }
                     Group {
                         if store.studioMixerSplit && (store.subview == .timeline || store.subview == .splits) {
@@ -676,30 +676,37 @@ struct StudioDeck: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .clipped()
+                    .zIndex(1)
                     if showFX {
                         panel("FX", close: { showFX = false }) { effectsRail }
                             .frame(width: min(250, geo.size.width * 0.32))
+                            .zIndex(3)
                     }
                     if showRMXSounds {
                         RMXSoundsPanel { showRMXSounds = false }
                             .frame(width: min(400, max(300, geo.size.width * 0.34)))
+                            .zIndex(3)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()
+                .overlay(alignment: .topLeading) {
+                    if showPageMenu {
+                        ZStack(alignment: .topLeading) {
+                            Color.black.opacity(0.001)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .onTapGesture { showPageMenu = false }
+                            RMPadMenuPanel { showPageMenu = false }
+                                .padding(.top, 8)
+                                .padding(.leading, 12)
+                        }
+                    }
+                }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .overlay(alignment: .topLeading) {
-            if showPageMenu {
-                RMPadMenuPanel { showPageMenu = false }
-                    .padding(.top, 108)
-                    .padding(.leading, 12)
-            }
-        }
     }
 
     private var arrangementChannelStrip: some View {
