@@ -5,11 +5,74 @@
 //  Created by Kymeyka brown on 11/30/26.
 //
 
+import AVFoundation
 import Foundation
 import Testing
 @testable import App_2
 
 struct App_2Tests {
+
+    @MainActor
+    @Test func arrangementUploadPlacesAudioTrack() throws {
+        let store = CoachStore()
+        let before = store.tracks.count
+        let url = try Self.writeToneWAV()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        store.importArrangementFiles([url])
+
+        #expect(store.importingArrangement == false)
+        #expect(store.tracks.count > before)
+        let audioTracks = store.tracks.filter { track in
+            track.kind == .vocal && track.clips.contains { $0.fileName?.hasPrefix("stem-") == true }
+        }
+        #expect(audioTracks.isEmpty == false)
+        #expect(store.subview == .timeline)
+    }
+
+    @MainActor
+    @Test func padAndPianoPlayPathsDoNotThrow() {
+        let store = CoachStore()
+        store.warmStudioAudio()
+        store.ensurePadTracks()
+        store.ensurePianoTrack()
+        store.playPad(slot: 0, velocity: 0.8, capture: false)
+        store.playPiano(midi: 60, velocity: 0.8, hold: false)
+        store.releasePiano(midi: 60)
+        #expect(store.padChannels.isEmpty == false)
+    }
+
+    private static func writeToneWAV() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rmc-test-\(UUID().uuidString).wav")
+        let sampleRate = 44_100.0
+        let frames = Int(sampleRate * 0.4)
+        var data = Data()
+        func u32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        func u16(_ v: UInt16) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        let dataSize = UInt32(frames * 2)
+        data.append(contentsOf: Array("RIFF".utf8))
+        u32(36 + dataSize)
+        data.append(contentsOf: Array("WAVE".utf8))
+        data.append(contentsOf: Array("fmt ".utf8))
+        u32(16); u16(1); u16(1); u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
+        data.append(contentsOf: Array("data".utf8))
+        u32(dataSize)
+        for i in 0..<frames {
+            let t = Double(i) / sampleRate
+            let sample = Int16((sin(2 * Double.pi * 440 * t) * 0.3 * Double(Int16.max)).rounded())
+            var le = sample.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
 
     @MainActor
     @Test func loopPositionWrapsAtExactMusicalBoundary() {

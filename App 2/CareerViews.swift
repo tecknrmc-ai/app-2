@@ -291,6 +291,7 @@ struct HardwareClick<Label: View>: View {
         #if os(macOS)
         // AppKit host — SwiftUI Button drops mouse-ups when TimelineView meters
         // rebuild the command bar; NSMenu still worked. Match Menu with real mouseDown.
+        // fixedSize keeps the NSView from stretching and stealing pad/piano/timeline hits.
         MacHardwareClick(action: fire) {
             label()
                 .scaleEffect(down ? 0.96 : 1)
@@ -298,6 +299,7 @@ struct HardwareClick<Label: View>: View {
                 .animation(.easeOut(duration: 0.08), value: down)
                 .frame(minWidth: 12, minHeight: 12)
         }
+        .fixedSize()
         #else
         Button(action: fire) {
             label()
@@ -381,7 +383,11 @@ private final class MacClickNSView<Label: View>: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        bounds.contains(point) ? self : nil
+        // Only the label’s fitted rect — never a stretched parent frame.
+        let fit = host.fittingSize
+        let area = CGRect(x: 0, y: bounds.height - fit.height, width: fit.width, height: fit.height)
+            .integral
+        return area.contains(point) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -391,13 +397,12 @@ private final class MacClickNSView<Label: View>: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        pressed = bounds.contains(local)
+        pressed = hitTest(local) != nil
     }
 
     override func mouseUp(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        let inside = bounds.contains(local)
-        if pressed && inside {
+        if pressed, hitTest(local) != nil {
             action()
         }
         pressed = false
@@ -471,6 +476,11 @@ struct RMPadMenuPanel: View {
         (store.padSession || store.padFull || store.padPianoMode) && store.pianoFull == false
     }
 
+    /// Pad or full piano page — Mixer/Arrangement stay on this surface, not the studio arrangement.
+    private var onPadOrPiano: Bool {
+        store.padSession || store.padFull || store.padPianoMode || store.pianoFull
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -503,11 +513,15 @@ struct RMPadMenuPanel: View {
 
     private var menuRows: some View {
         VStack(alignment: .leading, spacing: 8) {
-            row(onPad && store.showPadArrangement && store.showPadGroupMixer == false ? "Close Arrangement" : "Arrangement", "timeline.selection") {
+            row(onPadOrPiano && store.showPadArrangement && store.showPadGroupMixer == false ? "Close Arrangement" : "Arrangement", "timeline.selection") {
                 openArrangement()
             }
-            row(onPad && store.showPadGroupMixer ? "Close Mixer" : "Mixer", "slider.vertical.3") {
+            row(onPadOrPiano && store.showPadGroupMixer ? "Close Mixer" : "Mixer", "slider.vertical.3") {
                 openMixer()
+            }
+            row(store.filmFull ? "Close Video Edit" : "Video Edit", "film") {
+                if store.filmFull { store.closeFilmScreen() }
+                else { store.openFilmScreen() }
             }
             row(store.padPianoMode ? "Pad Mode" : "Piano", store.padPianoMode ? "square.grid.2x2.fill" : "pianokeys") {
                 if store.padPianoMode { store.closePadPianoSurface() }
@@ -523,13 +537,22 @@ struct RMPadMenuPanel: View {
             row(store.clickOn ? "Click Off" : "Click On", store.clickOn ? "metronome.fill" : "metronome") {
                 store.toggleClick()
             }
-            row("Metronome", "metronome") { showMetro = true }
+            row("Metronome", "metronome") {
+                showMetro = true
+                store.showStudioMetro = true
+            }
             row(store.loopOn ? "Loop Off" : "Loop On", "repeat") { store.loopOn.toggle() }
             row("Loop 4 Bars", "repeat") { store.setLoopLength(4) }
             row("Loop 8 Bars", "repeat") { store.setLoopLength(8) }
+            row("Count-In \(store.countInLabel)", "timer") { store.cycleCountIn() }
             row("Skip 4 Bars", "forward.end.fill") { store.nudgePlayhead(by: 4) }
+            row("Settings", "gearshape") { store.showStudioSettings = true }
+            row("Projects", "folder") {
+                store.sanitizeProjects()
+                store.showProjects = true
+            }
             row("New Project", "plus") {
-                if store.padSession { store.startPadMenu() } else { store.startNewFile() }
+                if store.padSession { store.startPadMenu() } else { store.blankProject() }
             }
             row("Save Project", "square.and.arrow.down") { store.saveNow() }
             row("Export Project", "square.and.arrow.up") { store.exportProject() }
@@ -539,13 +562,14 @@ struct RMPadMenuPanel: View {
 
     private func openArrangement() {
         onClose()
-        if onPad || store.pianoFull {
+        if onPadOrPiano {
             if store.showPadArrangement && store.showPadGroupMixer == false {
                 store.showPadArrangement = false
             } else {
                 store.showPadGroupMixer = false
                 store.showPadArrangement = true
                 store.ensurePadTracks()
+                store.warmStudioAudio()
             }
         } else {
             store.subview = .timeline
@@ -555,7 +579,8 @@ struct RMPadMenuPanel: View {
 
     private func openMixer() {
         onClose()
-        if onPad || store.pianoFull {
+        if onPadOrPiano {
+            // Pad/piano mixer strip — never jumps to the arrangement studio.
             if store.showPadArrangement && store.showPadGroupMixer {
                 store.showPadArrangement = false
                 store.showPadGroupMixer = false
@@ -563,10 +588,14 @@ struct RMPadMenuPanel: View {
                 store.showPadArrangement = true
                 store.showPadGroupMixer = true
                 store.ensurePadTracks()
+                store.warmStudioAudio()
             }
         } else {
-            store.openArrangementStudio()
             store.subview = .mixer
+            // Stay on the studio shell; do not reset pad/piano via openArrangementStudio.
+            store.arrangementFull = true
+            store.tab = .studio
+            store.sessionOpen = true
         }
     }
 
@@ -737,7 +766,6 @@ struct BeatPadView: View {
                 .frame(minWidth: 220)
                 .onLongPressGesture(minimumDuration: 0.4) { showTempo = true }
             SessionPeakBar(full: true, onClear: { store.clearClips() })
-                .frame(maxWidth: 320)
         }
         .padding(.trailing, 8)
         }
@@ -766,6 +794,7 @@ struct BeatPadView: View {
             store.showPadArrangement = true
             store.showPadGroupMixer = mixer
             store.ensurePadTracks()
+            store.warmStudioAudio()
         }
     }
 
@@ -1197,11 +1226,7 @@ struct BeatPadView: View {
             auditionID = lane.fileName ?? "name:\(lane.name)"
         }
         .foregroundStyle(.white)
-        .fileImporter(isPresented: Binding(get: { store.importingPadSound }, set: { store.importingPadSound = $0 }), allowedContentTypes: [.audio, .midi], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                store.importUserPadSounds(urls)
-            }
-        }
+        // Pad "Add" sets store.importingPadSound; ContentView owns the root fileImporter.
     }
 
     private func bankSection(_ item: PadBank, slot: Int) -> some View {
@@ -2010,7 +2035,10 @@ struct PortraitPianoPage: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(PianoLook.chassis)
-        .onAppear { store.ensurePianoTrack() }
+        .onAppear {
+            store.ensurePianoTrack()
+            store.warmStudioAudio()
+        }
         .sheet(isPresented: $showCredits) { SoundLicenseCredits() }
         .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
         if showPageMenu {
@@ -2052,23 +2080,53 @@ struct PortraitPianoPage: View {
             }
             .buttonStyle(.plain)
             SessionPeakBar(full: true, onClear: { store.clearClips() })
-                .frame(maxWidth: 240)
             PageTransport()
             ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { store.showPadArrangement.toggle() }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    let showing = store.showPadArrangement && store.showPadGroupMixer == false
+                    if showing {
+                        store.showPadArrangement = false
+                    } else {
+                        store.showPadGroupMixer = false
+                        store.showPadArrangement = true
+                        store.ensurePadTracks()
+                    }
+                }
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: store.showPadArrangement ? "chevron.down" : "chevron.right")
-                    Text("RMArrangement")
+                    Image(systemName: store.showPadArrangement && store.showPadGroupMixer == false ? "chevron.down" : "chevron.right")
+                    Text("Arrangement")
                 }
                 .font(.system(size: 10, weight: .heavy, design: .rounded))
-                .foregroundStyle(store.showPadArrangement ? .black : PianoLook.text)
+                .foregroundStyle(store.showPadArrangement && store.showPadGroupMixer == false ? .black : PianoLook.text)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(store.showPadArrangement ? Color.coachAmber : PianoLook.elevated, in: Capsule())
+                .background(store.showPadArrangement && store.showPadGroupMixer == false ? Color.coachAmber : PianoLook.elevated, in: Capsule())
                 .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    let showing = store.showPadArrangement && store.showPadGroupMixer
+                    if showing {
+                        store.showPadArrangement = false
+                        store.showPadGroupMixer = false
+                    } else {
+                        store.showPadArrangement = true
+                        store.showPadGroupMixer = true
+                        store.ensurePadTracks()
+                    }
+                }
+            } label: {
+                Text("Mixer")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .foregroundStyle(store.showPadGroupMixer ? .black : PianoLook.text)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(store.showPadGroupMixer ? Color.coachAmber : PianoLook.elevated, in: Capsule())
+                    .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
             }
             .buttonStyle(.plain)
             HStack(spacing: 5) {
@@ -2905,7 +2963,10 @@ struct PianoPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { store.ensurePianoTrack() }
+        .onAppear {
+            store.ensurePianoTrack()
+            store.warmStudioAudio()
+        }
         .sheet(isPresented: $showCredits) { SoundLicenseCredits() }
         .sheet(isPresented: $showMetro) { MetroSheet { showMetro = false } }
     }
@@ -2923,7 +2984,6 @@ struct PianoPage: View {
                 showMetro = true
             }
             SessionPeakBar(full: true, onClear: { store.clearClips() })
-                .frame(minWidth: 460, idealWidth: 640, maxWidth: 760)
             ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
             HardwareMilledButton(title: "Arr", system: "chevron.right", lit: store.showPadArrangement && store.showPadGroupMixer == false) {
@@ -3010,6 +3070,7 @@ struct PianoPage: View {
                 store.showPadArrangement = true
                 store.showPadGroupMixer = mixer
                 store.ensurePadTracks()
+                store.warmStudioAudio()
             }
         }
     }
@@ -3473,7 +3534,6 @@ struct PadStepSequencer: View {
                     .font(.system(size: 11, weight: .heavy, design: .monospaced))
                     .foregroundStyle(Color(hex: "FACC15"))
                 SessionPeakBar(full: true, onClear: { store.clearClips() })
-                    .frame(maxWidth: 280)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -3735,6 +3795,10 @@ struct SidewaysPad: View {
         .clipped()
         .background(Color(hex: "07080A").ignoresSafeArea())
         .animation(.easeInOut(duration: 0.2), value: store.showPadArrangement)
+        .onAppear {
+            store.ensurePadTracks()
+            store.warmStudioAudio()
+        }
         }
     }
 }
@@ -4223,7 +4287,7 @@ private final class StudioPadView: UIView {
 }
 
 #elseif os(macOS)
-/// Display-only on Mac — mouse hits froze the pad page. Play with keyboard 1–8 only.
+/// Mac pads — DragGesture plays on press; long-press opens hold via duration.
 private struct StudioPad: View {
     var title: String
     var number: Int
@@ -4233,6 +4297,8 @@ private struct StudioPad: View {
     var pressed: Bool
     var onPress: (Float) -> Void
     var onHold: () -> Void
+    @State private var armed = false
+    @State private var holdTask: Task<Void, Never>?
 
     private var samples: [CGFloat] {
         let shapes: [[CGFloat]] = [
@@ -4249,7 +4315,7 @@ private struct StudioPad: View {
     }
 
     var body: some View {
-        let border = (pressed || selected) ? tint.opacity(0.95) : Color(red: 0.70, green: 0.72, blue: 0.75).opacity(0.45)
+        let border = (pressed || selected || armed) ? tint.opacity(0.95) : Color(red: 0.70, green: 0.72, blue: 0.75).opacity(0.45)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(muted ? "\(number) M" : "\(number)")
@@ -4279,7 +4345,7 @@ private struct StudioPad: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             LinearGradient(
-                colors: pressed
+                colors: (pressed || armed)
                     ? [Color(red: 0.067, green: 0.071, blue: 0.086), Color(red: 0.094, green: 0.102, blue: 0.125)]
                     : [Color(red: 0.133, green: 0.141, blue: 0.165), Color(red: 0.082, green: 0.086, blue: 0.106), Color(red: 0.059, green: 0.063, blue: 0.078)],
                 startPoint: .top,
@@ -4289,13 +4355,32 @@ private struct StudioPad: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(border, lineWidth: pressed || selected ? 2 : 1.2)
+                .stroke(border, lineWidth: pressed || selected || armed ? 2 : 1.2)
         )
-        .scaleEffect(pressed ? 0.985 : 1)
+        .scaleEffect(pressed || armed ? 0.985 : 1)
         .opacity(muted ? 0.45 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture { onPress(0.9) }
-        .onLongPressGesture(minimumDuration: 0.45) { onHold() }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if armed == false {
+                        armed = true
+                        let y = 1 - Float(value.startLocation.y / max(1, 120))
+                        onPress(max(0.35, min(1, y.isFinite ? y : 0.9)))
+                        holdTask?.cancel()
+                        holdTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            guard Task.isCancelled == false, armed else { return }
+                            onHold()
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    holdTask?.cancel()
+                    holdTask = nil
+                    armed = false
+                }
+        )
     }
 }
 #endif

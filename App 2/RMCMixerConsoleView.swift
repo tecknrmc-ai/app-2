@@ -173,7 +173,7 @@ struct ArrangementSignatureBar: View {
             }
             .buttonStyle(.plain)
             .help("Opens arrangement tools: split drums onto tracks, build Intro/Hook/Verse, add transitions, duck the 808, freeze or split stems, and show ghost notes.")
-            HardwareClick {
+            Button {
                 onUpload()
             } label: {
                 HStack(spacing: 4) {
@@ -186,7 +186,10 @@ struct ArrangementSignatureBar: View {
                 .padding(.horizontal, 8)
                 .frame(height: 28)
                 .background(Color.coachMint, in: Capsule())
+                .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .zIndex(50)
             .help("Uploads an audio file onto its own arrangement track.")
             Menu {
                 Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
@@ -195,7 +198,8 @@ struct ArrangementSignatureBar: View {
                 Button("Vocal · Stereo") { store.addTrack(kind: .vocal, stereo: true) }
                 Divider()
                 Button("Upload Audio File", systemImage: "square.and.arrow.up") {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onUpload() }
+                    // Wait for the menu to close before presenting the picker.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onUpload() }
                 }
             } label: {
                 HStack(spacing: 4) {

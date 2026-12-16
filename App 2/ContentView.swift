@@ -79,6 +79,14 @@ private struct DesktopFullScreenChrome: UIViewControllerRepresentable {
 struct ContentView: View {
     @Bindable var store: CoachStore
 
+    private var arrangementImportTypes: [UTType] {
+        var types: [UTType] = [.audio, .wav, .mp3, .aiff, .mpeg4Audio]
+        for ext in ["aif", "caf", "flac", "aac", "m4a", "mp4"] {
+            if let type = UTType(filenameExtension: ext) { types.append(type) }
+        }
+        return types
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -88,6 +96,8 @@ struct ContentView: View {
                 PadMenuSession()
             } else if store.padFull {
                 SidewaysPad()
+            } else if store.filmFull {
+                FilmEditPage()
             } else if store.pianoFull {
                 VStack(spacing: 0) {
                     SidewaysPiano()
@@ -152,9 +162,30 @@ struct ContentView: View {
                 store.importBeats(urls)
             }
         }
+        // Arrangement Upload lives on the root so menus/sheets cannot dismiss the picker.
+        .fileImporter(
+            isPresented: $store.importingArrangement,
+            allowedContentTypes: arrangementImportTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                store.importArrangementFiles(urls)
+            } else {
+                store.flash("Upload canceled")
+            }
+        }
         .fileImporter(isPresented: $store.importingStems, allowedContentTypes: [.audio, .movie, .midi], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 store.importStems(urls)
+            }
+        }
+        .fileImporter(
+            isPresented: $store.importingPadSound,
+            allowedContentTypes: [.audio, .wav, .mp3, .aiff, .mpeg4Audio],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                store.importUserPadSounds(urls)
             }
         }
         .fileImporter(isPresented: $store.importingPlugin, allowedContentTypes: {
@@ -1158,7 +1189,6 @@ struct PadMixerPage: View {
                 .buttonStyle(.plain)
                 PageTransport()
                 SessionPeakBar(full: true, onClear: { store.clearClips() })
-                    .frame(maxWidth: 320)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)

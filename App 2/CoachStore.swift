@@ -102,6 +102,15 @@ final class CoachStore {
     }
     var padFull = false
     var pianoFull = false
+    /// Film / Video Edit page — timeline-synced clip editor.
+    var filmFull = false
+    var filmClipURL: URL?
+    var filmInPoint: Double = 0
+    var filmOutPoint: Double = 0
+    var filmMarkers: [Double] = []
+    /// Opens the studio settings sheet from the shared page menu.
+    var showStudioSettings = false
+    var showStudioMetro = false
     var pianoPatch = "Real Grand Piano" {
         didSet {
             if let plugin = AUHostManager.shared.instruments.first(where: { $0.name == pianoPatch && AUHostManager.shared.isElectricPiano($0) }) {
@@ -518,16 +527,21 @@ final class CoachStore {
         padFull = true
         arrangementFull = false
         pianoFull = false
+        filmFull = false
         padPianoMode = false
         dawLandscape = false
         showPadArrangement = false
+        showPadGroupMixer = false
         tab = .brands
         sessionOpen = true
         onboarded = true
+        warmStudioAudio()
+        ensurePadTracks()
         Task { @MainActor in
             await waitUntilReady()
             await Task.yield()
             ensurePadTracks()
+            warmStudioAudio()
         }
     }
 
@@ -542,6 +556,7 @@ final class CoachStore {
         showPadArrangement = false
         padFull = false
         pianoFull = false
+        filmFull = false
         padPianoMode = false
         arrangementFull = true
         tab = .studio
@@ -549,6 +564,36 @@ final class CoachStore {
         showProjects = false
         onboarded = true
         sessionOpen = true
+    }
+
+    func openFilmScreen() {
+        filmFull = true
+        padFull = false
+        pianoFull = false
+        padPianoMode = false
+        arrangementFull = false
+        dawLandscape = false
+        showPadArrangement = false
+        showPadGroupMixer = false
+        tab = .studio
+        sessionOpen = true
+        onboarded = true
+        warmStudioAudio()
+    }
+
+    func closeFilmScreen() {
+        filmFull = false
+        if arrangementFull == false {
+            arrangementFull = true
+            tab = .studio
+        }
+    }
+
+    /// Writable media folder for Film / Video Edit imports and exports.
+    func filmFileURL(_ name: String) -> URL {
+        let folder = stemsURL.appendingPathComponent("Film", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(name)
     }
 
     func startNewFile() {
@@ -647,18 +692,23 @@ final class CoachStore {
         pianoFromPad = false
         pianoFull = true
         padFull = false
+        filmFull = false
         padPianoMode = false
         padMapSlot = nil
         padQuickKeys = false
         arrangementFull = false
         dawLandscape = false
         showPadArrangement = false
+        showPadGroupMixer = false
         tab = .studio
         sessionOpen = true
         onboarded = true
+        warmStudioAudio()
+        ensurePianoTrack()
         Task { @MainActor in
             await Task.yield()
             ensurePianoTrack()
+            warmStudioAudio()
         }
     }
 
@@ -1294,6 +1344,8 @@ final class CoachStore {
         showSequencer = false
         showPadArrangement = false
         pianoFull = false
+        filmFull = false
+        padFull = false
         padPianoMode = false
         padQuickKeys = false
         showProjects = false
@@ -2969,13 +3021,22 @@ final class CoachStore {
 
     /// Puts each chosen file on its own arrangement track so it can play back immediately.
     func importArrangementFiles(_ urls: [URL]) {
+        importingArrangement = false
+        guard urls.isEmpty == false else { return }
         let staged = stageArrangementAudio(urls)
         guard staged.isEmpty == false else {
             flash("Could not read that audio file. Use wav, mp3, aiff, or m4a.")
             return
         }
+        arrangementFull = true
+        padFull = false
+        pianoFull = false
+        filmFull = false
         subview = .timeline
+        tab = .studio
+        sessionOpen = true
         placeArrangementAudio(staged, onTrack: nil)
+        warmStudioAudio()
     }
 
     func discardStagedArrangementAudio(_ files: [StagedArrangementAudio]) {

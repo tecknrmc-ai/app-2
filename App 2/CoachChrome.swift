@@ -321,19 +321,22 @@ struct SessionPeakBar: View {
     }
 
     private func bar(_ meter: MeterState, playback: Bool, mic: Bool) -> some View {
-        HStack(spacing: inline ? 6 : (full ? 10 : 8)) {
+        // Top-menu meter: full L/R scale at a fixed width — not bunched, not oversized.
+        let meterWidth: CGFloat = inline ? 88 : (full ? 200 : 140)
+        let rowHeight: CGFloat = inline ? 30 : (full ? 40 : 36)
+        return HStack(spacing: inline ? 6 : 8) {
             // Display-only — keep meters from eating transport clicks beside them.
-            HStack(spacing: inline ? 6 : (full ? 10 : 8)) {
+            HStack(spacing: inline ? 6 : 8) {
                 Text(playback ? "OUT" : (mic ? "MIC" : "PK"))
-                    .font(.system(size: inline ? 8 : (full ? 11 : 9), weight: .heavy, design: .monospaced))
+                    .font(.system(size: inline ? 8 : 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(playback || mic ? Color.coachMint : .white.opacity(0.55))
-                    .frame(width: inline ? 22 : (full ? 36 : 28), alignment: .leading)
-                MeterScale(meter: meter, compact: full == false)
-                    .frame(minWidth: inline ? 88 : 0, maxWidth: inline ? 88 : (full ? 220 : .infinity))
+                    .frame(width: inline ? 22 : 28, alignment: .leading)
+                MeterScale(meter: meter, compact: false)
+                    .frame(width: meterWidth, height: full ? 28 : 22)
                 Text(CoachFormat.dbfs(max(meter.left, meter.right)))
-                    .font(.system(size: inline ? 9 : (full ? 12 : 9), weight: .bold, design: .monospaced))
+                    .font(.system(size: inline ? 9 : 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: inline ? 44 : (full ? 64 : 52), alignment: .trailing)
+                    .frame(width: inline ? 44 : 52, alignment: .trailing)
             }
             .allowsHitTesting(false)
             if meter.clipL || meter.clipR {
@@ -343,7 +346,7 @@ struct SessionPeakBar: View {
                     onClear()
                 } label: {
                     Text("CLIP")
-                        .font(.system(size: full ? 11 : 9, weight: .heavy, design: .monospaced))
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -351,31 +354,36 @@ struct SessionPeakBar: View {
                 }
             }
         }
-        .padding(.horizontal, inline ? 8 : (full ? 12 : 10))
-        .padding(.vertical, inline ? 3 : (full ? 8 : 6))
-        .frame(maxWidth: inline ? 240 : (full ? 320 : .infinity), minHeight: inline ? 30 : (full ? 58 : 40))
-        .fixedSize(horizontal: inline || full, vertical: false)
+        .padding(.horizontal, inline ? 8 : 10)
+        .padding(.vertical, inline ? 3 : 4)
+        .frame(width: inline ? 240 : (full ? 312 : 260), height: rowHeight, alignment: .leading)
         .background {
-            if inline {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(red: 13/255, green: 17/255, blue: 26/255))
-            } else {
-                Color(red: 13/255, green: 17/255, blue: 26/255)
-            }
+            RoundedRectangle(cornerRadius: inline || full ? 8 : 0, style: .continuous)
+                .fill(Color(red: 13/255, green: 17/255, blue: 26/255))
         }
         .overlay(alignment: .bottom) {
-            if inline == false {
+            if inline == false && full == false {
                 Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             }
         }
     }
 
-    /// Reads the engine on the meter clock. Playback uses the speaker bus, then the loudest strip, so the bar moves with the arrangement.
+    /// Reads the engine on the meter clock. Pads, piano, and arrangement share the master bus tap.
     private func sampled() -> (meter: MeterState, playback: Bool, mic: Bool) {
         let mic = store.monitorOn || store.isRecording
         let output = store.audio.outputLevels()
         if output.playing {
             return (latch.paint(left: output.left, right: output.right, rms: output.rms), true, mic)
+        }
+        // Live pad hits paint channel peaks before the bus tap settles.
+        let padPeak = store.padChannels.map(\.peak).max() ?? 0
+        if padPeak > 0.04 {
+            let age = store.padChannels.map { Date().timeIntervalSince($0.peakedAt) }.min() ?? 1
+            if age < 0.45 {
+                let linear = max(0.0001, min(1, padPeak * max(0, 1 - age / 0.45)))
+                let db = max(-60, min(0, 20 * log10(linear)))
+                return (latch.paint(left: db, right: db, rms: db - 6), true, mic)
+            }
         }
         if mic {
             let sample = store.audio.snapshot()

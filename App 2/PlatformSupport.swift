@@ -23,29 +23,57 @@ enum PlatformHaptics {
 }
 
 enum AudioFilePicker {
-    /// Mac presents an open panel directly. iOS keeps the SwiftUI file importer.
+    /// Copies chosen files into a temp folder while security scope is live, then calls `done`.
+    /// Prefer `CoachStore.importingArrangement` + root `.fileImporter` for studio Upload.
     static func open(_ done: @escaping ([URL]) -> Void) {
         #if os(macOS)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.wav, .aiff, .mp3, .mpeg4Audio, .audio]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
+        panel.canChooseFiles = true
         panel.prompt = "Add"
+        panel.message = "Choose audio to add"
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
         NSApp.activate(ignoringOtherApps: true)
-        panel.begin { response in
+
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK else { return }
-            let urls = panel.urls
-            let scopes = urls.map { ($0, $0.startAccessingSecurityScopedResource()) }
-            if urls.isEmpty == false { done(urls) }
-            for (url, scoped) in scopes where scoped {
-                url.stopAccessingSecurityScopedResource()
-            }
+            let copies = panel.urls.compactMap(localAudioCopy)
+            guard copies.isEmpty == false else { return }
+            DispatchQueue.main.async { done(copies) }
+        }
+
+        // Sheet when possible; runModal otherwise — `begin` alone often never appears.
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
         }
         #else
         _ = done
         #endif
     }
+
+    #if os(macOS)
+    /// Durable copy so callers never race security-scope teardown.
+    private static func localAudioCopy(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ext = url.pathExtension.isEmpty ? "wav" : url.pathExtension
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rmc-pick-\(UUID().uuidString).\(ext)")
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: url, to: dest)) != nil { return dest }
+        guard let data = try? Data(contentsOf: url), data.count > 32 else { return nil }
+        do {
+            try data.write(to: dest, options: .atomic)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+    #endif
 }
 
 enum PlatformPasteboard {
@@ -274,12 +302,17 @@ final class ArrangementDropNSView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // Never steal normal clicks — only file drags from Finder.
+        // Also ignore empty/non-audio drags so track buttons stay fluent.
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         let board = NSPasteboard(name: .drag)
         guard board.canReadObject(forClasses: [NSURL.self], options: options) else {
             return nil
         }
-        return super.hitTest(point) ?? self
+        let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        guard urls.contains(where: { audioExtensions.contains($0.pathExtension.lowercased()) }) else {
+            return nil
+        }
+        return bounds.contains(point) ? self : nil
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

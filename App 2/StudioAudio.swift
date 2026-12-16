@@ -2199,6 +2199,7 @@ private final class BusMeter: @unchecked Sendable {
         guard let sample = gate.withLockIfAvailable({ $0 }) else {
             return (-60, -60, -60, false)
         }
-        return (sample.left, sample.right, sample.rms, Date().timeIntervalSince(sample.heard) < 0.2)
+        // Keep pad/piano peaks visible long enough for the 20 Hz SessionPeakBar clock.
+        return (sample.left, sample.right, sample.rms, Date().timeIntervalSince(sample.heard) < 0.45)
     }
 }

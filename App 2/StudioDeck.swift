@@ -73,6 +73,18 @@ struct StudioDeck: View {
                 .environment(store)
         }
         .sheet(isPresented: $showSettings) { settingsSheet }
+        .onChange(of: store.showStudioSettings) { _, open in
+            if open {
+                showSettings = true
+                store.showStudioSettings = false
+            }
+        }
+        .onChange(of: store.showStudioMetro) { _, open in
+            if open {
+                showMetro = true
+                store.showStudioMetro = false
+            }
+        }
         .sheet(isPresented: Binding(get: { store.noteEditTrackID != nil }, set: { if $0 == false { store.noteEditTrackID = nil } })) {
             NoteEditPage()
         }
@@ -202,7 +214,6 @@ struct StudioDeck: View {
         @Bindable var store = store
         return HStack(spacing: 8) {
             RMPadMenuButton(open: $showPageMenu)
-            studioMenuButton
             transportButtons
             captureMenu
             ScrollView(.horizontal, showsIndicators: false) {
@@ -264,7 +275,6 @@ struct StudioDeck: View {
             }
             .help("Adds a channel. The same track appears in the arrangement.")
             SessionPeakBar(full: true, onClear: { store.clearClips() })
-                .frame(maxWidth: 360)
             Spacer(minLength: 4)
             HardwareClick { showRMXSounds.toggle() } label: {
                 Text("RMXSounds")
@@ -291,35 +301,6 @@ struct StudioDeck: View {
         .frame(height: 82)
         .background(Color(red: 13/255, green: 17/255, blue: 26/255).opacity(0.92))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
-    }
-
-    private var studioMenuButton: some View {
-        Menu {
-            Button("Settings", systemImage: "gearshape") { showSettings = true }
-            Button("Projects", systemImage: "folder") {
-                store.sanitizeProjects()
-                store.showProjects = true
-            }
-            Button("New", systemImage: "plus.square") { store.blankProject() }
-            Button("Metronome", systemImage: "metronome") { showMetro = true }
-            Divider()
-            Button(store.loopOn ? "Loop On" : "Loop Off", systemImage: "repeat") { store.loopOn.toggle() }
-            Button("Loop 4 Bars") { store.setLoopLength(4) }
-            Button("Loop 8 Bars") { store.setLoopLength(8) }
-            Button("Count-In \(store.countInLabel)") { store.cycleCountIn() }
-            Divider()
-            Button("Save", systemImage: "square.and.arrow.down") { store.saveNow() }
-        } label: {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .contentShape(Rectangle())
-        .zIndex(41)
     }
 
     private var tempoStepper: some View {
@@ -857,13 +838,8 @@ struct StudioDeck: View {
             .frame(height: 44)
             .padding(.horizontal, 8)
             ArrangementSignatureBar(onUpload: {
-                #if os(macOS)
-                AudioFilePicker.open { urls in
-                    store.importArrangementFiles(urls)
-                }
-                #else
-                showArrangementBank = true
-                #endif
+                // Root ContentView owns the fileImporter — avoids menu/sheet dismiss races.
+                store.importingArrangement = true
             })
             if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
                 clipActionBar(track: hit.0, clip: hit.1)
@@ -954,8 +930,8 @@ struct StudioDeck: View {
         }
         .background(Color(red: 13/255, green: 17/255, blue: 26/255))
         #if os(macOS)
-        // AppKit drop view returns nil from hitTest unless a Finder drag is active —
-        // SwiftUI .onDrop installs a layer that eats track / button clicks on Mac.
+        // AppKit drop view: hitTest is nil unless a Finder audio drag is active,
+        // so Upload / track / transport clicks in this scroll view stay live.
         .overlay {
             ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
                 store.importArrangementFiles(urls)
@@ -963,7 +939,6 @@ struct StudioDeck: View {
                     try? FileManager.default.removeItem(at: url)
                 }
             }
-            .allowsHitTesting(true)
         }
         #else
         .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
@@ -1457,7 +1432,10 @@ struct StudioDeck: View {
     private var playheadDrag: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                scrubBar = bar(at: value.location.x)
+                // Update playhead only — resumeArrangement on every tick stalls the drag.
+                let target = bar(at: value.location.x)
+                scrubBar = target
+                store.playhead = target
             }
             .onEnded { value in
                 let target = bar(at: value.location.x)
@@ -2369,6 +2347,7 @@ struct RMXSoundsPanel: View {
                 } label: {
                     uploadChip("Upload Loop")
                 }
+                .zIndex(20)
                 HardwareClick {
                     #if os(macOS)
                     AudioFilePicker.open { store.importUserPadSounds($0, kind: "pad") }
@@ -2378,6 +2357,7 @@ struct RMXSoundsPanel: View {
                 } label: {
                     uploadChip("Upload RMPad")
                 }
+                .zIndex(20)
             }
             Text("Loops stay in this bank and drag onto the arrangement. RMPad uploads also show on the RMPad sound page.")
                 .font(.system(size: 11, weight: .medium, design: .rounded))
