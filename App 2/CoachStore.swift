@@ -1013,38 +1013,64 @@ final class CoachStore {
 
     /// Starts the arrangement clock. Pad recording uses an empty timeline, so playback can run with only the metronome.
     private func startArrangement(allowEmpty: Bool) {
-        // Flip transport first so the play button settles before heavier audio work.
+        // Flip transport + click immediately so play/record feel instant.
         playhead = max(1, playhead)
         if loopOn, playhead >= loopEnd {
             playhead = loopStart
         }
         playingBeatId = "arrangement"
-        refreshClock()
         warmStudioAudio()
+        audio.setTempo(bpm)
+        // Arm metronome on the same press — do not wait for strip open.
+        if clickOn || countingIn {
+            audio.setClick(
+                on: true,
+                gain: max(clickGain, countingIn ? 0.45 : 0),
+                bpm: bpm,
+                playhead: playhead,
+                playing: true
+            )
+        }
+        refreshClock()
         _ = audio.setPlaybackDevice(id: playbackDeviceID)
         let voices = stripVoices()
-        audio.setTempo(bpm)
         if voices.isEmpty {
             guard allowEmpty else {
                 playingBeatId = nil
+                audio.killClick()
                 refreshClock()
                 flash("Add a song file to a strip. Empty strips stay silent.")
                 return
             }
-            clickOn = true
+            // Empty pad/piano clock: metronome only when the user already armed click.
+            if clickOn == false, countingIn == false {
+                // Keep playhead moving silently for pad capture without inventing a click.
+            } else if clickOn == false {
+                clickOn = true
+                audio.setClick(on: true, gain: max(clickGain, 0.45), bpm: bpm, playhead: playhead, playing: true)
+            }
         } else {
-            let started = audio.playStrips(voices)
+            let started = audio.playStrips(voices, silenceClick: false)
             if started == 0 {
                 flash("Couldn't open the audio on the strips")
                 if allowEmpty == false {
                     playingBeatId = nil
+                    audio.killClick()
                     refreshClock()
                     return
                 }
             }
         }
         pushMix()
-        audio.setClick(on: clickOn || countingIn, gain: max(clickGain, countingIn ? 0.45 : 0), bpm: bpm, playhead: playhead, playing: true)
+        if clickOn || countingIn {
+            audio.setClick(
+                on: true,
+                gain: max(clickGain, countingIn ? 0.45 : 0),
+                bpm: bpm,
+                playhead: playhead,
+                playing: true
+            )
+        }
     }
 
     var loopEnd: Double { loopStart + loopBars }
@@ -1321,15 +1347,22 @@ final class CoachStore {
     }
 
     func stopTransport(rewind: Bool) {
-        audio.stopAll()
+        // Kill metronome first so scheduled click buffers cannot ring after pause/stop.
+        recordToken += 1
+        countingIn = false
+        countIn = 0
+        countInBar = 0
+        countPunchBeat = -1
+        audio.killClick()
         playingBeatId = nil
         beatStep = -1
         lastSeqStep = -1
         if isRecording { stopRecording() }
+        audio.stopAll()
         if rewind { playhead = 1 }
         noteScanHead = playhead
         soundedNoteIDs.removeAll()
-        audio.setClick(on: clickOn, gain: clickGain, bpm: bpm, playhead: playhead, playing: false)
+        audio.setClick(on: false, gain: clickGain, bpm: bpm, playhead: playhead, playing: false)
         refreshClock()
     }
 
@@ -2007,7 +2040,15 @@ final class CoachStore {
 
     private func firePad(slot: Int, velocity: Float, capture: Bool, bar: Double) {
         guard padChannels.indices.contains(slot) else { return }
-        let lane = padChannels[slot]
+        var lane = padChannels[slot]
+        // Never play the synthetic blip kit when a bundled one-shot exists.
+        if lane.fileName == nil || resolvedPadURL(lane.fileName ?? "") == nil,
+           PadChannel.console.indices.contains(slot),
+           let fallback = PadChannel.console[slot].fileName,
+           resolvedPadURL(fallback) != nil {
+            padChannels[slot].fileName = fallback
+            lane = padChannels[slot]
+        }
         let soloed = padChannels.contains { $0.solo }
         let audible = lane.mute == false && (soloed == false || lane.solo)
         let gain = audible ? Float(lane.volume) * velocity * rmpadGroupGain() : 0
@@ -2114,6 +2155,10 @@ final class CoachStore {
             let file = padChannels[slot].fileName.flatMap(resolvedPadURL)
             audio.playPitchedPad(slot, midi: sounded, velocity: velocity * Float(max(0.2, padChannels[slot].volume)), file: file)
         } else {
+            // Prefer the SF2 bank (Real Grand → YDP). Keep the bank warm so keys are not sine beeps.
+            if let bank = pianoBankFile(pianoPatch) {
+                audio.loadPianoBank(bank)
+            }
             audio.setPianoTone(cutoff: Float(pianoFilter), reverb: Float(pianoReverb))
             audio.playPianoNote(
                 sounded,
@@ -2243,8 +2288,8 @@ final class CoachStore {
 
     private func pianoBankFile(_ name: String) -> String? {
         switch name {
+        case "Real Grand Piano", "YDP Grand Piano": return "YDPGrandPiano.sf2"
         case "Upright Piano KW": return "UprightPianoKW.sf2"
-        case "YDP Grand Piano": return "YDPGrandPiano.sf2"
         default:
             return AUHostManager.shared.importedSoundFonts().first { $0.name == name }?.fileName
         }
@@ -2933,6 +2978,18 @@ final class CoachStore {
         audio.warmUpIfNeeded()
         audio.keepEngineRunning()
         startAudioControlPipeline()
+        // Preload the active piano bank so the first key is a real sample, not a sine beep.
+        if let bank = pianoBankFile(pianoPatch) {
+            audio.loadPianoBank(bank)
+        }
+        // Heal empty pad slots that still point at nil / missing sample: paths.
+        for slot in padChannels.indices where PadChannel.console.indices.contains(slot) {
+            let name = padChannels[slot].fileName
+            let missing = name == nil || resolvedPadURL(name ?? "") == nil
+            guard missing, let fallback = PadChannel.console[slot].fileName, resolvedPadURL(fallback) != nil else { continue }
+            padChannels[slot].fileName = fallback
+            if padChannels[slot].name == "Tone" { padChannels[slot].name = PadChannel.console[slot].name }
+        }
     }
 
     /// Control-plane only: 30 Hz meters + iOS route refresh. Does not change pad/playback paths.
@@ -3316,13 +3373,8 @@ final class CoachStore {
 
     func toggleRecord() {
         if isRecording || countingIn {
-            recordToken += 1
-            countingIn = false
-            countIn = 0
-            countInBar = 0
-            audio.setClick(on: clickOn, gain: clickGain, bpm: bpm, playhead: playhead, playing: false)
-            if isRecording { stopRecording() }
-            refreshClock()
+            // Same hard stop as pause — kill click + transport on this press.
+            stopTransport(rewind: false)
             return
         }
         if pianoFull {
@@ -4443,19 +4495,22 @@ final class CoachStore {
             if playingBeatId != nil || isRecording {
                 fireSequenceStep()
                 soundTimelinePiano()
-                applyLiveAutomation()
+                // Skip strip automation while the user is dragging — keeps the studio page fluent.
+                if controlHeld == false {
+                    applyLiveAutomation()
+                }
             }
         } else {
             lastSeqStep = -1
         }
         // Do not re-arm the click every frame — that re-schedules buffers and hiccups playback.
-        let clicking = playingBeatId != nil || countingIn
-        if clicking, clickOn || countingIn {
+        let clicking = (playingBeatId != nil || countingIn) && (clickOn || countingIn)
+        if clicking {
             audio.advanceClickSchedule(playhead: playhead)
             let next = (audio.clickQuarterIndex % 4) + 1
             if countIn != next { countIn = next }
-        } else if countingIn == false, countIn != 0 {
-            countIn = 0
+        } else {
+            if countingIn == false, countIn != 0 { countIn = 0 }
         }
         let sample = audio.snapshot()
         let target = sample.hz > 55

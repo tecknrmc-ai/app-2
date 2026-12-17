@@ -50,7 +50,7 @@ struct PadChannel: Identifiable, Equatable {
         ("Hat", "sample:HiHat_Closed/Hat_Closed_Trap.wav"),
         ("Open", "sample:HiHat_Open/Hat_Open_Trap.wav"),
         ("Perc", "sample:Rim/Perc_Trap.wav"),
-        ("Tone", nil)
+        ("Crash", "sample:Crash/Crash_909.wav")
     ].enumerated().map { index, item in
         PadChannel(id: index, name: item.0, volume: 0.82, mute: false, solo: false, peak: 0, peakedAt: .distantPast, fileName: item.1, pan: 0)
     }

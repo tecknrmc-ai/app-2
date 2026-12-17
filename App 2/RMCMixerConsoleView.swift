@@ -111,9 +111,32 @@ struct RMCMixerConsoleView: View {
 
     private var arrangementStripIDs: [String] {
         if scope == .padGroup {
-            let pads = (0..<8).map { "trk-pad-\($0)" }
+            // Pad + piano channel mixers (live pads and anything recorded onto those lanes).
+            store.ensurePadTracks()
+            store.ensurePianoTrack()
+            var ids: [String] = []
+            if store.pianoFull || store.padPianoMode || store.tracks.contains(where: { $0.id == "trk-piano" }) {
+                ids.append("trk-piano")
+            }
+            ids.append(contentsOf: (0..<8).map { "trk-pad-\($0)" })
+            if ids.contains("trk-rmpad") == false { ids.append("trk-rmpad") }
+            // Keep recorded pad/piano child instrument lanes that belong to this session.
+            let recorded = store.tracks
+                .filter { track in
+                    track.clips.isEmpty == false
+                        && (track.id.hasPrefix("trk-pad-")
+                            || track.id == "trk-piano"
+                            || track.id == "trk-rmpad"
+                            || track.parentId == "trk-rmpad"
+                            || track.parentId == "trk-piano")
+                }
+                .map(\.id)
+            for id in recorded where ids.contains(id) == false {
+                ids.append(id)
+            }
             let groups = store.tracks.filter { $0.id.hasPrefix("trk-group-") }.map(\.id).sorted()
-            return pads + groups
+            ids.append(contentsOf: groups)
+            return ids
         }
         var ids = store.studioArrangementTracks.map(\.id)
         let groups = store.tracks.filter { $0.id.hasPrefix("trk-group-") }.map(\.id).sorted()

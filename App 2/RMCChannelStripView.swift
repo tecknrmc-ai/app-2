@@ -1281,16 +1281,15 @@ struct SSLChannelChassis: View {
                 let useSingleSection = columnHeight < 520
                 if useSingleSection {
                     ScrollView(.vertical, showsIndicators: true) {
-                        VStack(spacing: 6) {
+                        VStack(spacing: 4) {
                             headerBay
                             if showsLiveRoute { ioBay }
                             inputBay
                             flowRibbon
                             filtersBay
                             insertBay
-                            dynamicsBay
-                            eqBay
-                            auxBay
+                            // Closed DYN/EQ/AUX sit flush — no spacer between headers.
+                            collapsibleStack
                             masterBay
                             scribble
                         }
@@ -1299,13 +1298,17 @@ struct SSLChannelChassis: View {
                         .frame(maxWidth: .infinity, alignment: .top)
                     }
                     .frame(height: columnHeight)
+                    .scrollDisabled(store.controlHeld)
                 } else {
                     let bottom = columnHeight * 0.42
                     let top = max(80, columnHeight - bottom)
                     VStack(spacing: 0) {
                         ScrollView(.vertical, showsIndicators: true) {
-                            let bay = max(72, (top - 48) / (showsLiveRoute ? 9 : 8))
-                            VStack(spacing: 8) {
+                            // Stretch only fixed bays. Collapsible DYN/EQ/AUX keep natural height
+                            // so closed headers sit directly under each other.
+                            let stretchCount = CGFloat(showsLiveRoute ? 6 : 5)
+                            let bay = max(56, (top - 48) / stretchCount)
+                            VStack(spacing: 4) {
                                 tallBay(minHeight: bay) { headerBay }
                                 if showsLiveRoute {
                                     tallBay(minHeight: bay) { ioBay }
@@ -1314,15 +1317,14 @@ struct SSLChannelChassis: View {
                                 tallBay(minHeight: bay) { flowRibbon }
                                 tallBay(minHeight: bay) { filtersBay }
                                 tallBay(minHeight: bay) { insertBay }
-                                tallBay(minHeight: bay) { dynamicsBay }
-                                tallBay(minHeight: bay) { eqBay }
-                                tallBay(minHeight: bay) { auxBay }
+                                collapsibleStack
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, minHeight: top, alignment: .top)
+                            .frame(maxWidth: .infinity, alignment: .top)
                         }
                         .frame(height: top)
+                        .scrollDisabled(store.controlHeld)
                         VStack(spacing: 0) {
                             masterBay
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1333,16 +1335,14 @@ struct SSLChannelChassis: View {
                     .frame(height: columnHeight)
                 }
             } else {
-                VStack(spacing: 3) {
+                VStack(spacing: 2) {
                     headerBay
                     if showsLiveRoute { ioBay }
                     inputBay
                     flowRibbon
                     filtersBay
                     insertBay
-                    dynamicsBay
-                    eqBay
-                    auxBay
+                    collapsibleStack
                     masterBay
                     scribble
                 }
@@ -1362,6 +1362,16 @@ struct SSLChannelChassis: View {
         content()
             .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .top)
             .background(SSLMetal.bay)
+    }
+
+    /// DYN → EQ → AUX. Closed headers stack with zero gap; open bays expand in place.
+    private var collapsibleStack: some View {
+        VStack(spacing: 0) {
+            dynamicsBay
+            eqBay
+            auxBay
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
     private var showsLiveRoute: Bool {
@@ -1727,28 +1737,40 @@ struct SSLChannelChassis: View {
     }
 
     private func sectionHead(_ title: String, open: Binding<Bool>?, engaged: Bool, showsSwitch: Bool = true, toggle: @escaping () -> Void) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             if let open {
-                Button {
-                    open.wrappedValue.toggle()
+                // Whole title row toggles — AppKit HardwareClick so macOS ScrollView cannot eat it.
+                HardwareClick {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        open.wrappedValue.toggle()
+                    }
                 } label: {
-                    Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(SSLMetal.slate)
-                        .frame(width: 12, height: 12)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 4) {
+                        Image(systemName: open.wrappedValue ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(SSLMetal.slate)
+                            .frame(width: 14, height: 16)
+                        Text(title)
+                            .font(.system(size: 7, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(SSLMetal.slate)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+            } else {
+                Text(title)
+                    .font(.system(size: 7, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(SSLMetal.slate)
+                Spacer(minLength: 0)
             }
-            Text(title)
-                .font(.system(size: 6, weight: .heavy, design: .monospaced))
-                .foregroundStyle(SSLMetal.slate)
-            Spacer(minLength: 0)
             if showsSwitch {
                 SSLPush(title: "ON", on: engaged, tint: SSLMetal.amber, compact: true, action: toggle)
-                    .frame(width: 26)
+                    .frame(width: 28)
             }
         }
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .coachButtonLayer(2_000)
     }
 
     private func openInsert(_ index: Int) {
@@ -1810,10 +1832,13 @@ struct SSLChannelChassis: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(ssl.dynIn ? 1 : 0.4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(3)
+        .padding(.horizontal, 3)
+        .padding(.vertical, dynOpen ? 3 : 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(SSLMetal.bay)
         .overlay(Rectangle().stroke(Color.black.opacity(0.65), lineWidth: 1))
     }
@@ -1862,10 +1887,13 @@ struct SSLChannelChassis: View {
                     }
                 }
                 .opacity(ssl.eqIn ? 1 : 0.4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(3)
+        .padding(.horizontal, 3)
+        .padding(.vertical, eqOpen ? 3 : 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(SSLMetal.bay)
         .overlay(Rectangle().stroke(Color.black.opacity(0.65), lineWidth: 1))
     }
@@ -1880,10 +1908,13 @@ struct SSLChannelChassis: View {
                     auxRow(3, "PAR", sendLevel(3, fallback: Float(ssl.bus3DB)))
                     auxRow(4, "FX", sendLevel(4, fallback: Float(ssl.bus4DB)))
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(3)
+        .padding(.horizontal, 3)
+        .padding(.vertical, auxOpen ? 3 : 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(SSLMetal.bay)
         .overlay(Rectangle().stroke(Color.black.opacity(0.65), lineWidth: 1))
     }

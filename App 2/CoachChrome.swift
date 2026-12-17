@@ -389,7 +389,10 @@ struct LivePlayheadLine: View {
     @Environment(CoachStore.self) private var store
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: store.playingBeatId == nil && store.isRecording == false && scrub == nil)) { _ in
+        // Pause the 30 Hz clock while a control is dragged so the studio page does not stutter.
+        let paused = store.controlHeld
+            || (store.playingBeatId == nil && store.isRecording == false && scrub == nil)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { _ in
             let head = scrub ?? store.playhead
             let raw = CGFloat(max(0, head - 1)) * barWidth
             let x = limit.map { min(max(0, $0 - lineWidth), max(0, raw)) } ?? max(0, raw)

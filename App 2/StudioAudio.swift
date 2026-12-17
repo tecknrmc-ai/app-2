@@ -241,13 +241,27 @@ final class StudioAudio {
         lastScheduledBeat = clickQuarterIndex - 1
     }
 
+    /// Hard stop — flush scheduled metronome buffers so click cannot ring after pause/stop.
     private func silenceClick() {
         clickTimer?.invalidate()
         clickTimer = nil
-        if prepared { clickNode.stop() }
+        transportClick = false
+        clickOn = false
+        clickWatchPlaying = false
+        if prepared {
+            clickMixer.outputVolume = 0
+            clickNode.stop()
+            clickNode.reset()
+        }
         clickAnchorHost = nil
         clickWatchPlayhead = nil
         lastScheduledBeat = -999999
+        clickLead = 0
+    }
+
+    /// Public kill used by transport so metronome dies the instant pause/stop is pressed.
+    func killClick() {
+        silenceClick()
     }
 
     /// Quarter-note index of the running click. Beat 1 of every bar is `index % 4 == 0`.
@@ -1751,22 +1765,24 @@ final class StudioAudio {
         }
         suspended = false
         startEngine()
-        // Only arm nodes that are already attached — avoid mass play() storms on every navigation.
-        if clickNode.engine != nil, clickNode.isPlaying == false {
+        // Never arm the click player unless transport click is live — that left
+        // scheduled metronome buffers ringing after stop.
+        if transportClick, clickNode.engine != nil, clickNode.isPlaying == false {
             clickNode.play()
         }
     }
 
+    /// Drum-kit fallbacks only — never sine blips (those sounded like beeps/clicks).
     private static func padKit(_ format: AVAudioFormat) -> [AVAudioPCMBuffer] {
         [
             kick(format, start: 52),
             kick(format, start: 140),
-            noise(format, seconds: 0.12, amp: 0.5),
+            noise(format, seconds: 0.12, amp: 0.55),
             noise(format, seconds: 0.08, amp: 0.42),
-            noise(format, seconds: 0.03, amp: 0.22),
-            noise(format, seconds: 0.2, amp: 0.2),
-            blip(format, frequency: 520, amp: 0.4),
-            blip(format, frequency: 220, amp: 0.35)
+            noise(format, seconds: 0.03, amp: 0.28),
+            noise(format, seconds: 0.18, amp: 0.32),
+            noise(format, seconds: 0.22, amp: 0.38),
+            kick(format, start: 90)
         ].compactMap { $0 }
     }
 

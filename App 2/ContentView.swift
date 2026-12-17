@@ -1212,7 +1212,12 @@ struct PadMixerPage: View {
                     .coachButtonLayer(9_500)
             }
         }
-        .onAppear { store.ensurePadTracks() }
+        .onAppear {
+            store.ensurePadTracks()
+            store.ensurePianoTrack()
+            store.warmStudioAudio()
+            store.sync.attach(store)
+        }
     }
 }
 

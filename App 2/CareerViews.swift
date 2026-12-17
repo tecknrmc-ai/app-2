@@ -1868,7 +1868,7 @@ private struct PianoBank: Identifiable {
     var credit: String = ""
     var bankFile: String? = nil
     static let catalog: [PianoBank] = [
-        .init(id: 1, code: "01", name: "Real Grand Piano", shortName: "Real Grand", category: "Piano", accent: "38F2FF", filter: 1, reverb: 0.24, attack: 0.90),
+        .init(id: 1, code: "01", name: "Real Grand Piano", shortName: "Real Grand", category: "Piano", accent: "38F2FF", filter: 1, reverb: 0.24, attack: 0.90, license: "CC-BY 3.0", credit: "Uses the YDP Grand Piano soundfont (FreePats / Zenph Disklavier samples). CC-BY 3.0.", bankFile: "YDPGrandPiano.sf2"),
         .init(id: 2, code: "02", name: "Trap Horns", shortName: "Trap Horns", category: "Brass", accent: "FF7A2F", filter: 0.88, reverb: 0.32, attack: 0.78),
         .init(id: 3, code: "03", name: "Orchestral Violins", shortName: "Violins", category: "Strings", accent: "C084FC", filter: 0.82, reverb: 0.48, attack: 0.42),
         .init(id: 4, code: "04", name: "Studio Trumpets", shortName: "Trumpets", category: "Brass", accent: "FACC15", filter: 0.92, reverb: 0.28, attack: 0.85),
