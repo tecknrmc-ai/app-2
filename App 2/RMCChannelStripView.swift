@@ -971,8 +971,9 @@ private struct VibeFader: View {
             .zIndex(1000).controlGrab { drag in
                 let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
                 onChange(Float(y))
+            } onDoubleTap: {
+                onChange(0.5)
             }
-            .onTapGesture(count: 2) { onChange(0.5) }
         }
         .frame(width: 22)
     }
@@ -1019,8 +1020,9 @@ struct SSLCapKnob: View {
             .zIndex(1000).controlGrab { drag in
                 let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
                 onChange(Double(y))
+            } onDoubleTap: {
+                onChange(0.5)
             }
-            .onTapGesture(count: 2) { onChange(0.5) }
         }
         .frame(width: 22, height: 52)
     }
@@ -1057,8 +1059,9 @@ struct StripFader: View {
             .zIndex(1000).controlGrab { value in
                 let y = 1 - min(1, max(0, value.location.y / max(1, geo.size.height)))
                 onChange(minDb + Float(y) * (maxDb - minDb))
+            } onDoubleTap: {
+                onChange(0)
             }
-            .onTapGesture(count: 2) { onChange(0) }
         }
         .frame(width: 26)
     }
@@ -1091,8 +1094,9 @@ struct PanDial: View {
             } onEnded: {
                 origin = nil
                 onEnd()
+            } onDoubleTap: {
+                onChange(0)
             }
-            .onTapGesture(count: 2) { onChange(0) }
     }
 }
 
@@ -1116,8 +1120,9 @@ struct SendKnob: View {
                 onChange(min(6, max(-60, (dragStart ?? value) + travel)))
             } onEnded: {
                 dragStart = nil
+            } onDoubleTap: {
+                onChange(-60)
             }
-            .onTapGesture(count: 2) { onChange(-60) }
     }
 }
 
@@ -2116,8 +2121,9 @@ struct SSLKnob: View {
                 onChange(min(1, max(0, next)))
             } onEnded: {
                 origin = nil
+            } onDoubleTap: {
+                onChange(0.5)
             }
-            .onTapGesture(count: 2) { onChange(0.5) }
             if title.isEmpty == false {
                 Text(title)
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
@@ -2195,6 +2201,7 @@ struct SSLScaledFader: View {
                     }
                 }
                 .frame(width: 18)
+                .allowsHitTesting(false)
                 ZStack(alignment: .bottom) {
                     RoundedRectangle(cornerRadius: 3)
                         .fill(Color.black.opacity(0.82))
@@ -2209,14 +2216,16 @@ struct SSLScaledFader: View {
                         .offset(y: -((geo.size.height - 36) * norm))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .contentShape(Rectangle())
-                
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
             .allowsHitTesting(true)
-            .zIndex(1000).controlGrab { drag in
-                    let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
-                    onChange(-60 + Float(y) * 72)
-                }
-                .onTapGesture(count: 2) { onChange(0) }
+            .zIndex(1000)
+            .controlGrab { drag in
+                let y = 1 - min(1, max(0, drag.location.y / max(1, geo.size.height)))
+                onChange(-60 + Float(y) * 72)
+            } onDoubleTap: {
+                onChange(0)
             }
         }
     }

@@ -6,14 +6,37 @@ import UIKit
 import AppKit
 #endif
 
+/// Pointer sample for faders / knobs — same fields call sites already read from DragGesture.Value.
+struct ControlDragValue {
+    var location: CGPoint
+    var translation: CGSize
+    var startLocation: CGPoint
+}
+
 /// Claims a drag immediately and tells the studio to freeze scrolling until the pointer lifts.
+/// On macOS, AppKit owns the mouse path so NSScrollView cannot steal mixer / fader drags.
 struct ControlGrab: ViewModifier {
     @Environment(CoachStore.self) private var store
     @GestureState private var grabbing = false
-    var onChanged: (DragGesture.Value) -> Void
+    var onChanged: (ControlDragValue) -> Void
     var onEnded: () -> Void
+    var onDoubleTap: (() -> Void)?
 
     func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .overlay {
+                MacControlDragView(
+                    onBegan: { store.grabControl() },
+                    onChanged: onChanged,
+                    onEnded: {
+                        onEnded()
+                        store.releaseControl()
+                    },
+                    onDoubleTap: onDoubleTap
+                )
+            }
+        #else
         content
             .highPriorityGesture(
                 // Distance > 0 so a plain click can still reach Buttons / HardwareClick.
@@ -21,7 +44,13 @@ struct ControlGrab: ViewModifier {
                     .updating($grabbing) { _, state, _ in state = true }
                     .onChanged { value in
                         store.grabControl()
-                        onChanged(value)
+                        onChanged(
+                            ControlDragValue(
+                                location: value.location,
+                                translation: value.translation,
+                                startLocation: value.startLocation
+                            )
+                        )
                     }
                     .onEnded { _ in
                         store.releaseControl()
@@ -31,12 +60,97 @@ struct ControlGrab: ViewModifier {
             .onChange(of: grabbing) { _, held in
                 if held == false { store.releaseControl() }
             }
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded { onDoubleTap?() }
+            )
+        #endif
     }
 }
 
+#if os(macOS)
+/// Transparent AppKit hit target — receives mouseDown/Dragged before enclosing SwiftUI ScrollViews.
+private struct MacControlDragView: NSViewRepresentable {
+    var onBegan: () -> Void
+    var onChanged: (ControlDragValue) -> Void
+    var onEnded: () -> Void
+    var onDoubleTap: (() -> Void)?
+
+    func makeNSView(context: Context) -> MacControlDragNSView {
+        let view = MacControlDragNSView()
+        view.onBegan = onBegan
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+        view.onDoubleTap = onDoubleTap
+        return view
+    }
+
+    func updateNSView(_ nsView: MacControlDragNSView, context: Context) {
+        nsView.onBegan = onBegan
+        nsView.onChanged = onChanged
+        nsView.onEnded = onEnded
+        nsView.onDoubleTap = onDoubleTap
+    }
+}
+
+private final class MacControlDragNSView: NSView {
+    var onBegan: (() -> Void)?
+    var onChanged: ((ControlDragValue) -> Void)?
+    var onEnded: (() -> Void)?
+    var onDoubleTap: (() -> Void)?
+
+    private var startAppKit: CGPoint?
+    private var active = false
+
+    override var isFlipped: Bool { true } // Match SwiftUI: y grows downward
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        startAppKit = local
+        active = true
+        window?.makeFirstResponder(self)
+        onBegan?()
+        // Absolute-position faders jump on click; translation-based knobs see zero delta.
+        onChanged?(
+            ControlDragValue(location: local, translation: .zero, startLocation: local)
+        )
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard active, let start = startAppKit else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let translation = CGSize(width: local.x - start.x, height: local.y - start.y)
+        onChanged?(
+            ControlDragValue(location: local, translation: translation, startLocation: start)
+        )
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            startAppKit = nil
+            active = false
+        }
+        guard active else { return }
+        if event.clickCount >= 2 {
+            onDoubleTap?()
+        }
+        onEnded?()
+    }
+}
+#endif
+
 extension View {
-    func controlGrab(onChanged: @escaping (DragGesture.Value) -> Void, onEnded: @escaping () -> Void = {}) -> some View {
-        modifier(ControlGrab(onChanged: onChanged, onEnded: onEnded))
+    func controlGrab(
+        onChanged: @escaping (ControlDragValue) -> Void,
+        onEnded: @escaping () -> Void = {},
+        onDoubleTap: (() -> Void)? = nil
+    ) -> some View {
+        modifier(ControlGrab(onChanged: onChanged, onEnded: onEnded, onDoubleTap: onDoubleTap))
     }
 }
 
@@ -477,8 +591,9 @@ struct PanKnob: View {
                 onChange(min(64, max(-64, next.rounded())))
             } onEnded: {
                 origin = nil
+            } onDoubleTap: {
+                onChange(0)
             }
-            .onTapGesture(count: 2) { onChange(0) }
         }
     }
 }
@@ -1051,8 +1166,9 @@ struct MetallicArcKnob: View {
             onChange(min(64, max(-64, next.rounded())))
         } onEnded: {
             origin = nil
+        } onDoubleTap: {
+            onChange(0)
         }
-        .onTapGesture(count: 2) { onChange(0) }
     }
 }
 
@@ -1080,8 +1196,9 @@ struct ArrangementFaderBay: View {
             let next = -60 + Double(x / travel) * 66
             let clamped = min(6, max(-60, next))
             onChange(abs(clamped) < 0.25 ? 0 : (clamped * 10).rounded() / 10)
+        } onDoubleTap: {
+            onChange(0)
         }
-        .onTapGesture(count: 2) { onChange(0) }
     }
 
     private func meter() -> MeterState {

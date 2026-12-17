@@ -45,6 +45,8 @@ struct RMCMixerConsoleView: View {
                         .padding(.trailing, 12)
                     }
                     .defaultScrollAnchor(.leading)
+                    // Freeze lane scrolling while a fader/knob grab is live (macOS + iOS).
+                    .scrollDisabled(store.controlHeld)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
