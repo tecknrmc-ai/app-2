@@ -1164,7 +1164,7 @@ struct PadMixerPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 RMPadMenuButton(open: $showPageMenu)
-                Button {
+                HardwareClick {
                     store.showPadGroupMixer = false
                     store.showPadArrangement = false
                 } label: {
@@ -1175,8 +1175,7 @@ struct PadMixerPage: View {
                         .padding(.vertical, 6)
                         .background(Color.coachAmber, in: Capsule())
                 }
-                .buttonStyle(.plain)
-                Button {
+                HardwareClick {
                     store.showPadGroupMixer = false
                     store.showPadArrangement = true
                 } label: {
@@ -1187,7 +1186,6 @@ struct PadMixerPage: View {
                         .padding(.vertical, 6)
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
-                .buttonStyle(.plain)
                 PageTransport()
                 SessionPeakBar(full: true, onClear: { store.clearClips() })
                 Spacer(minLength: 0)
@@ -1195,16 +1193,23 @@ struct PadMixerPage: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(Color(red: 13/255, green: 17/255, blue: 26/255))
+            .coachChromeLayer()
             RMCMixerConsoleView(scope: .padGroup)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RMCTheme.obsidian)
         .overlay(alignment: .topLeading) {
             if showPageMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { showPageMenu = false }
                 RMPadMenuPanel { showPageMenu = false }
                     .padding(.top, 52)
                     .padding(.leading, 10)
+                    .coachButtonLayer(9_500)
             }
         }
         .onAppear { store.ensurePadTracks() }

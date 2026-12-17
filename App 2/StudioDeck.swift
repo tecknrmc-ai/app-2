@@ -301,7 +301,8 @@ struct StudioDeck: View {
         .padding(.horizontal, 12)
         .frame(height: 82)
         .background(Color(red: 13/255, green: 17/255, blue: 26/255).opacity(0.92))
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).allowsHitTesting(false) }
+        .coachChromeLayer()
     }
 
     private var tempoStepper: some View {
@@ -619,75 +620,81 @@ struct StudioDeck: View {
         }
     }
 
+    /// Clean page stack: chrome (buttons) → page tabs → work surface.
+    /// No full-screen overlays on top of transport / menus except the page menu itself.
     private var arrangementScreen: some View {
         VStack(spacing: 0) {
             commandBar
-                .zIndex(20)
-                .allowsHitTesting(true)
+                .coachChromeLayer()
             studioMenu
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
                 .padding(.bottom, 4)
-                .zIndex(20)
-                .allowsHitTesting(true)
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
-                        arrangementChannelStrip
-                            .zIndex(2)
-                    }
-                    Group {
-                        if store.studioMixerSplit && (store.subview == .timeline || store.subview == .splits) {
-                            VStack(spacing: 0) {
-                                timeline
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                Rectangle()
-                                    .fill(Color.white.opacity(0.2))
-                                    .frame(height: 1)
-                                mixer
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        } else if store.subview == .timeline || store.subview == .splits {
-                            timeline
-                        } else if store.subview == .mixer {
-                            mixer
-                        } else {
-                            ScrollView { lane.padding(12) }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .coachChromeLayer()
+            ZStack(alignment: .topLeading) {
+                arrangementWorkspace
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
-                    .zIndex(1)
-                    if showFX {
-                        panel("FX", close: { showFX = false }) { effectsRail }
-                            .frame(width: min(250, geo.size.width * 0.32))
-                            .zIndex(3)
-                    }
-                    if showRMXSounds {
-                        RMXSoundsPanel { showRMXSounds = false }
-                            .frame(width: min(400, max(300, geo.size.width * 0.34)))
-                            .zIndex(3)
-                    }
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-                .overlay(alignment: .topLeading) {
-                    if showPageMenu {
-                        ZStack(alignment: .topLeading) {
-                            Color.black.opacity(0.001)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                                .onTapGesture { showPageMenu = false }
-                            RMPadMenuPanel { showPageMenu = false }
-                                .padding(.top, 8)
-                                .padding(.leading, 12)
-                        }
-                    }
+                    .zIndex(0)
+                if showPageMenu {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { showPageMenu = false }
+                        .zIndex(9_000)
+                    RMPadMenuPanel { showPageMenu = false }
+                        .padding(.top, 8)
+                        .padding(.leading, 12)
+                        .coachButtonLayer(9_500)
+                        .zIndex(9_500)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var arrangementWorkspace: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
+                    arrangementChannelStrip
+                }
+                Group {
+                    if store.studioMixerSplit && (store.subview == .timeline || store.subview == .splits) {
+                        VStack(spacing: 0) {
+                            timeline
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Rectangle()
+                                .fill(Color.white.opacity(0.2))
+                                .frame(height: 1)
+                            mixer
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else if store.subview == .timeline || store.subview == .splits {
+                        timeline
+                    } else if store.subview == .mixer {
+                        mixer
+                    } else {
+                        ScrollView { lane.padding(12) }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipped()
+                if showFX {
+                    panel("FX", close: { showFX = false }) { effectsRail }
+                        .frame(width: min(250, geo.size.width * 0.32))
+                        .coachButtonLayer(2_000)
+                }
+                if showRMXSounds {
+                    RMXSoundsPanel { showRMXSounds = false }
+                        .frame(width: min(400, max(300, geo.size.width * 0.34)))
+                        .coachButtonLayer(2_000)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
     }
 
     private var arrangementChannelStrip: some View {
@@ -820,128 +827,132 @@ struct StudioDeck: View {
 
     private var timeline: some View {
         VStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                PressClick { showTrackRail.toggle() } label: {
-                    Label("Tracks", systemImage: showTrackRail ? "sidebar.left" : "sidebar.right")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
-                        .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
+            // Toolbar chrome — never under file-drop / lane overlays.
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        PressClick { showTrackRail.toggle() } label: {
+                            Label("Tracks", systemImage: showTrackRail ? "sidebar.left" : "sidebar.right")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
+                                .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
+                        }
+                        ArrangeMenus(gridOn: showGrid) { showGrid.toggle() }
+                        arrangementZoomControls
+                    }
                 }
-                ArrangeMenus(gridOn: showGrid) { showGrid.toggle() }
-                arrangementZoomControls
+                .frame(height: 44)
+                .padding(.horizontal, 8)
+                ArrangementSignatureBar(onUpload: {
+                    // Root ContentView owns the fileImporter — avoids menu/sheet dismiss races.
+                    store.importingArrangement = true
+                })
+                if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
+                    clipActionBar(track: hit.0, clip: hit.1)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
-            }
-            .frame(height: 44)
-            .padding(.horizontal, 8)
-            ArrangementSignatureBar(onUpload: {
-                // Root ContentView owns the fileImporter — avoids menu/sheet dismiss races.
-                store.importingArrangement = true
-            })
-            if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
-                clipActionBar(track: hit.0, clip: hit.1)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+            .coachChromeLayer()
+
             ScrollView(.vertical, showsIndicators: true) {
-            HStack(alignment: .top, spacing: 0) {
-                if showTrackRail || rollTrackID != nil {
-                    VStack(spacing: 0) {
-                        if showTrackRail {
-                            Image("BAnner")
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: laneLabelWidth, height: rowHeight)
-                                .clipped()
-                                .allowsHitTesting(false)
-                            ForEach(timelineTracks) { track in
-                                laneLabel(track)
-                                Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
-                            }
-                        } else {
-                            Color.clear.frame(height: tracksBlockHeight)
-                        }
-                        if let rollTrackID {
-                            HStack {
-                                Text("EDIT")
-                                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(Color.coachSky)
-                                Spacer()
-                                Button {
-                                    focusEditorTrackID = nil
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 11, weight: .bold))
+                HStack(alignment: .top, spacing: 0) {
+                    if showTrackRail || rollTrackID != nil {
+                        VStack(spacing: 0) {
+                            if showTrackRail {
+                                Image("BAnner")
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: laneLabelWidth, height: rowHeight)
+                                    .clipped()
+                                    .allowsHitTesting(false)
+                                ForEach(timelineTracks) { track in
+                                    laneLabel(track)
+                                    Rectangle().fill(.white.opacity(0.06)).frame(height: 1)
                                 }
-                                .buttonStyle(.plain)
+                            } else {
+                                Color.clear.frame(height: tracksBlockHeight)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            ArrangeKeyColumn(trackID: rollTrackID, height: 220)
+                            if let rollTrackID {
+                                HStack {
+                                    Text("EDIT")
+                                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(Color.coachSky)
+                                    Spacer()
+                                    HardwareClick { focusEditorTrackID = nil } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .frame(width: 28, height: 28)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                ArrangeKeyColumn(trackID: rollTrackID, height: 220)
+                                    .frame(height: 220)
+                            }
+                        }
+                        .frame(width: showTrackRail ? laneLabelWidth : 92)
+                        .padding(.leading, 8)
+                        .coachButtonLayer(1_500)
+                    }
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ruler
+                            ForEach(timelineTracks) { track in
+                                timelineLane(track)
+                                Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+                            }
+                            if let rollTrackID {
+                                Color.clear.frame(height: 28)
+                                ArrangeRollGrid(trackID: rollTrackID, barWidth: barWidth, height: 220, showsPlayhead: false) { clipID, _ in
+                                    clipMenuID = clipID
+                                }
                                 .frame(height: 220)
-                        }
-                    }
-                    .frame(width: showTrackRail ? laneLabelWidth : 92)
-                    .padding(.leading, 8)
-                }
-                ScrollView(.horizontal, showsIndicators: true) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ruler
-                        ForEach(timelineTracks) { track in
-                            timelineLane(track)
-                            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
-                        }
-                        if let rollTrackID {
-                            Color.clear.frame(height: 28)
-                            ArrangeRollGrid(trackID: rollTrackID, barWidth: barWidth, height: 220, showsPlayhead: false) { clipID, _ in
-                                clipMenuID = clipID
                             }
-                            .frame(height: 220)
                         }
+                        .frame(width: laneWidth, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .overlay { arrangementOverlay }
+                        .animation(nil, value: store.songBars)
+                        .transaction { txn in
+                            if barDragStart != nil { txn.disablesAnimations = true }
+                        }
+                        #if os(macOS)
+                        // Drop target covers lanes only — never Upload / Tracks / transport.
+                        .background {
+                            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
+                                store.importArrangementFiles(urls)
+                                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
+                                    try? FileManager.default.removeItem(at: url)
+                                }
+                            }
+                        }
+                        #endif
                     }
-                    .frame(width: laneWidth, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .overlay { arrangementOverlay }
-                    .animation(nil, value: store.songBars)
-                    .transaction { txn in
-                        if barDragStart != nil { txn.disablesAnimations = true }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .coordinateSpace(name: "arrangeViewport")
+                    .contentMargins(.horizontal, 0, for: .scrollContent)
+                    .defaultScrollAnchor(.leading)
+                    .simultaneousGesture(arrangementZoom)
+                    #if os(iOS)
+                    .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
+                    #endif
+                }
+                .coordinateSpace(name: "studioArrange")
+                .overlay {
+                    if store.arrangeTool == .lasso || lassoBox != nil {
+                        studioLassoLayer
                     }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .coordinateSpace(name: "arrangeViewport")
-                .contentMargins(.horizontal, 0, for: .scrollContent)
-                .defaultScrollAnchor(.leading)
-                .simultaneousGesture(arrangementZoom)
             }
-            .coordinateSpace(name: "studioArrange")
-            .overlay {
-                if store.arrangeTool == .lasso || lassoBox != nil {
-                    studioLassoLayer
-                }
-            }
-            }
-            .scrollDisabled(store.arrangeTool == .lasso)
+            .scrollDisabled(store.arrangeTool == .lasso || store.controlHeld)
             .contentMargins(0, for: .scrollContent)
         }
         .background(Color(red: 13/255, green: 17/255, blue: 26/255))
-        #if os(macOS)
-        // AppKit drop view: hitTest is nil unless a Finder audio drag is active,
-        // so Upload / track / transport clicks in this scroll view stay live.
-        .overlay {
-            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
-                store.importArrangementFiles(urls)
-                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
-                    try? FileManager.default.removeItem(at: url)
-                }
-            }
-        }
-        #else
-        .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
-        #endif
         .overlay {
             if audioDropHover {
                 dropPreviewCard

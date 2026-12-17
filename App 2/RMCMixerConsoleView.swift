@@ -162,7 +162,7 @@ struct ArrangementSignatureBar: View {
     var body: some View {
         let sync = store.sync
         return HStack(spacing: 8) {
-            Button {
+            HardwareClick {
                 menuOpen.toggle()
                 hoverTitle = nil
                 hoverDetail = nil
@@ -173,9 +173,8 @@ struct ArrangementSignatureBar: View {
                     .frame(width: 28, height: 28)
                     .background(RMCTheme.amber.opacity(menuOpen ? 0.28 : 0.14), in: Circle())
             }
-            .buttonStyle(.plain)
             .help("Opens arrangement tools: split drums onto tracks, build Intro/Hook/Verse, add transitions, duck the 808, freeze or split stems, and show ghost notes.")
-            Button {
+            HardwareClick {
                 onUpload()
             } label: {
                 HStack(spacing: 4) {
@@ -190,8 +189,6 @@ struct ArrangementSignatureBar: View {
                 .background(Color.coachMint, in: Capsule())
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
-            .zIndex(50)
             .help("Uploads an audio file onto its own arrangement track.")
             Menu {
                 Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
@@ -216,8 +213,9 @@ struct ArrangementSignatureBar: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .coachButtonLayer(10_000)
             .help("Adds a track, or uploads an audio file onto the arrangement.")
-            Button {
+            HardwareClick {
                 store.addSongSection(at: Int(store.playhead.rounded()), bars: 8)
             } label: {
                 Text("Section")
@@ -227,7 +225,6 @@ struct ArrangementSignatureBar: View {
                     .frame(height: 28)
                     .background(Color.coachAmber, in: Capsule())
             }
-            .buttonStyle(.plain)
             .help("Labels the bars at the playhead. Tap a label to rename it, change its length, or pick a color.")
             ForEach(sync.sections) { section in
                 Text("\(section.name) · \(section.transition)")
@@ -235,6 +232,7 @@ struct ArrangementSignatureBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(RMCTheme.violet.opacity(0.25), in: Capsule())
+                    .allowsHitTesting(false)
                     .help(sectionExplanation(section))
             }
             Spacer(minLength: 0)
@@ -248,9 +246,11 @@ struct ArrangementSignatureBar: View {
                 arrangementDropdown(sync)
                     .padding(.top, 36)
                     .padding(.leading, 8)
+                    .coachButtonLayer(10_500)
             }
         }
-        .zIndex(menuOpen ? 40 : 0)
+        .coachChromeLayer()
+        .zIndex(menuOpen ? 40 : 1)
     }
 
     private func sectionExplanation(_ section: ArrangementSection) -> String {

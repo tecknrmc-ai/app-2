@@ -282,6 +282,7 @@ struct TunerSheet: View {
 }
 
 /// Clicks inside a macOS `ScrollView` often never reach `Button`. A tap gesture does.
+/// Always sits on the chrome hit layer so meters, drops, and TimelineView paint cannot bury it.
 struct HardwareClick<Label: View>: View {
     var action: () -> Void
     @ViewBuilder var label: () -> Label
@@ -297,6 +298,7 @@ struct HardwareClick<Label: View>: View {
                 .frame(minWidth: 12, minHeight: 12)
         }
         .fixedSize()
+        .coachButtonLayer(10_000)
         .transaction { $0.animation = nil }
         #else
         Button(action: fire) {
@@ -306,6 +308,7 @@ struct HardwareClick<Label: View>: View {
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
+        .coachButtonLayer(10_000)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -774,6 +777,7 @@ struct BeatPadView: View {
                 .fill(LinearGradient(colors: [Color(hex: "14181F"), Color(hex: "0D0F13")], startPoint: .top, endPoint: .bottom))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(RMC136CTheme.brushedAluminum, lineWidth: 1))
         )
+        .coachChromeLayer()
     }
 
     private var padMenuDrop: some View {
@@ -2046,7 +2050,7 @@ struct PortraitPianoPage: View {
     }
 
     private var pianoBackButton: some View {
-        Button { store.closePianoScreen() } label: {
+        HardwareClick { store.closePianoScreen() } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.left")
                 Text(store.padSession || store.pianoFromPad ? "RMPad" : "Back")
@@ -2057,7 +2061,6 @@ struct PortraitPianoPage: View {
             .padding(.vertical, 6)
             .background(Color.coachAmber, in: Capsule())
         }
-        .buttonStyle(.plain)
     }
 
     private var topBar: some View {
@@ -2067,19 +2070,18 @@ struct PortraitPianoPage: View {
             #if os(macOS)
             ComputerKeyboardButton()
             #endif
-            Button { showMetro = true } label: {
+            HardwareClick { showMetro = true } label: {
                 Image(systemName: store.clickOn ? "metronome.fill" : "metronome")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(store.clickOn ? .black : PianoLook.text)
                     .frame(width: 32, height: 30)
                     .background(store.clickOn ? Color.coachAmber : PianoLook.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .buttonStyle(.plain)
             SessionPeakBar(full: true, onClear: { store.clearClips() })
             PageTransport()
             ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-            Button {
+            HardwareClick {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     let showing = store.showPadArrangement && store.showPadGroupMixer == false
                     if showing {
@@ -2102,8 +2104,7 @@ struct PortraitPianoPage: View {
                 .background(store.showPadArrangement && store.showPadGroupMixer == false ? Color.coachAmber : PianoLook.elevated, in: Capsule())
                 .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
             }
-            .buttonStyle(.plain)
-            Button {
+            HardwareClick {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     let showing = store.showPadArrangement && store.showPadGroupMixer
                     if showing {
@@ -2124,7 +2125,6 @@ struct PortraitPianoPage: View {
                     .background(store.showPadGroupMixer ? Color.coachAmber : PianoLook.elevated, in: Capsule())
                     .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
             }
-            .buttonStyle(.plain)
             HStack(spacing: 5) {
                 Circle().fill(accent).frame(width: 6, height: 6).shadow(color: accent, radius: 4)
                 Text("AUDIO • PIANO")
@@ -2135,15 +2135,17 @@ struct PortraitPianoPage: View {
             .padding(.vertical, 4)
             .background(PianoLook.panel, in: Capsule())
             .overlay(Capsule().stroke(PianoLook.line, lineWidth: 1))
+            .allowsHitTesting(false)
             Text("\(midiCount) MIDI")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(accent)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(accent.opacity(0.14), in: Capsule())
+                .allowsHitTesting(false)
             TransportLEDStrip(accent: accent, showTitle: true)
                 .frame(minWidth: 180)
-            Button { store.closePianoToArrangement() } label: {
+            HardwareClick { store.closePianoToArrangement() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(PianoLook.text)
@@ -2151,10 +2153,10 @@ struct PortraitPianoPage: View {
                     .background(PianoLook.elevated, in: Circle())
                     .overlay(Circle().stroke(PianoLook.line, lineWidth: 1))
             }
-            .buttonStyle(.plain)
             }
             }
         }
+        .coachChromeLayer()
     }
 
     private var transportCard: some View {
@@ -3012,6 +3014,7 @@ struct PianoPage: View {
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .coachChromeLayer()
     }
 
     private var controlBay: some View {

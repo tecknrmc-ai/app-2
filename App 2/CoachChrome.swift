@@ -101,7 +101,17 @@ private final class MacControlDragNSView: NSView {
     private var startAppKit: CGPoint?
     private var active = false
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     override var isFlipped: Bool { true } // Match SwiftUI: y grows downward
+    override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -426,37 +436,27 @@ struct SessionPeakBar: View {
     var onClear: () -> Void
     @Environment(CoachStore.self) private var store
     @State private var latch = PeakLatch()
+    @State private var clipped = false
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { _ in
-            let sample = sampled()
-            bar(sample.meter, playback: sample.playback, mic: sample.mic)
-        }
-    }
-
-    private func bar(_ meter: MeterState, playback: Bool, mic: Bool) -> some View {
-        // Top-menu meter: full L/R scale at a fixed width — not bunched, not oversized.
+        // Meter paint ticks alone. CLIP / chrome buttons stay outside TimelineView
+        // so 20 Hz rebuilds never recreate HardwareClick hit targets.
         let meterWidth: CGFloat = inline ? 88 : (full ? 200 : 140)
         let rowHeight: CGFloat = inline ? 30 : (full ? 40 : 36)
         return HStack(spacing: inline ? 6 : 8) {
-            // Display-only — keep meters from eating transport clicks beside them.
-            HStack(spacing: inline ? 6 : 8) {
-                Text(playback ? "OUT" : (mic ? "MIC" : "PK"))
-                    .font(.system(size: inline ? 8 : 10, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(playback || mic ? Color.coachMint : .white.opacity(0.55))
-                    .frame(width: inline ? 22 : 28, alignment: .leading)
-                MeterScale(meter: meter, compact: false)
-                    .frame(width: meterWidth, height: full ? 28 : 22)
-                Text(CoachFormat.dbfs(max(meter.left, meter.right)))
-                    .font(.system(size: inline ? 9 : 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: inline ? 44 : 52, alignment: .trailing)
+            TimelineView(.periodic(from: .now, by: 1.0 / 20.0)) { _ in
+                let sample = sampled()
+                meterPaint(sample.meter, playback: sample.playback, mic: sample.mic, width: meterWidth)
+                    .onChange(of: sample.meter.clipL || sample.meter.clipR) { _, next in
+                        clipped = next
+                    }
             }
             .allowsHitTesting(false)
-            if meter.clipL || meter.clipR {
+            if clipped {
                 HardwareClick {
                     latch.clipL = false
                     latch.clipR = false
+                    clipped = false
                     onClear()
                 } label: {
                     Text("CLIP")
@@ -479,6 +479,22 @@ struct SessionPeakBar: View {
             if inline == false && full == false {
                 Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
             }
+        }
+        .allowsHitTesting(clipped) // Only the CLIP chip receives hits; meter is paint-only.
+    }
+
+    private func meterPaint(_ meter: MeterState, playback: Bool, mic: Bool, width: CGFloat) -> some View {
+        HStack(spacing: inline ? 6 : 8) {
+            Text(playback ? "OUT" : (mic ? "MIC" : "PK"))
+                .font(.system(size: inline ? 8 : 10, weight: .heavy, design: .monospaced))
+                .foregroundStyle(playback || mic ? Color.coachMint : .white.opacity(0.55))
+                .frame(width: inline ? 22 : 28, alignment: .leading)
+            MeterScale(meter: meter, compact: false)
+                .frame(width: width, height: full ? 28 : 22)
+            Text(CoachFormat.dbfs(max(meter.left, meter.right)))
+                .font(.system(size: inline ? 9 : 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.9))
+                .frame(width: inline ? 44 : 52, alignment: .trailing)
         }
     }
 
