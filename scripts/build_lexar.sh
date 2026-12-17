@@ -74,6 +74,8 @@ resign_app() {
   else
     codesign --force --sign "$id" --timestamp=none "$app"
   fi
+  # codesign itself can recreate AppleDouble sidecars on exFAT; drop them again.
+  strip_appledouble "$app"
   codesign --verify --verbose=2 "$app" 2>&1 | tail -5 || true
 }
 
