@@ -1,5 +1,8 @@
 #!/bin/bash
-# Build App 2 with DerivedData on the Lexar drive so products always land there.
+# Build the canonical Lexar App 2 project only.
+# DerivedData matches WorkspaceSettings.xcsettings:
+#   macOS → /Volumes/Lexar/App2Build
+#   iOS   → /Volumes/Lexar/App2BuildIOS
 # Usage:
 #   scripts/build_lexar.sh            # macOS + iOS
 #   scripts/build_lexar.sh mac        # macOS only
@@ -7,8 +10,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LEXAR="$(dirname "$ROOT")"
-MAC_DD="${LEXAR}/App2BuildMac"
+CANONICAL_ROOT="/Volumes/Lexar/App 2"
+LEXAR="/Volumes/Lexar"
+# App2Build is the Xcode workspace DerivedData pin (WorkspaceSettings.xcsettings).
+MAC_DD="${LEXAR}/App2Build"
+MAC_MIRROR="${LEXAR}/App2BuildMac"
 IOS_DD="${LEXAR}/App2BuildIOS"
 SCHEME="App 2"
 TARGET="${1:-all}"
@@ -22,7 +28,18 @@ if [[ ! -d "/Volumes/Lexar" ]]; then
   exit 1
 fi
 
-mkdir -p "$MAC_DD" "$IOS_DD"
+if [[ "$ROOT" != "$CANONICAL_ROOT" ]]; then
+  echo "error: refusing to build from '$ROOT'" >&2
+  echo "       canonical App 2 project is only: $CANONICAL_ROOT" >&2
+  exit 1
+fi
+
+if [[ ! -d "${ROOT}/App 2.xcodeproj" ]]; then
+  echo "error: missing ${ROOT}/App 2.xcodeproj" >&2
+  exit 1
+fi
+
+mkdir -p "$MAC_DD" "$MAC_MIRROR" "$IOS_DD"
 
 stamp_info() {
   local dir="$1"
@@ -34,9 +51,15 @@ stamp_info() {
 	<key>LastAccessedDate</key>
 	<date>$(date -u +"%Y-%m-%dT%H:%M:%SZ")</date>
 	<key>WorkspacePath</key>
-	<string>${ROOT}/App 2.xcodeproj</string>
+	<string>${CANONICAL_ROOT}/App 2.xcodeproj</string>
 </dict>
 </plist>
+EOF
+  # Ownership marker — other App 2 copies must not share this DerivedData.
+  cat >"${dir}/OWNED_BY_LEXAR_APP2.txt" <<EOF
+Canonical App 2 project only:
+  ${CANONICAL_ROOT}/App 2.xcodeproj
+Do not point Desktop backups or worktrees at this folder.
 EOF
 }
 
@@ -80,7 +103,7 @@ resign_app() {
 }
 
 build_mac() {
-  echo "==> macOS → ${MAC_DD}"
+  echo "==> macOS → ${MAC_DD} (canonical Lexar project only)"
   stamp_info "$MAC_DD"
   strip_appledouble "${MAC_DD}/Build/Products"
   # Sign after strip — Lexar AppleDouble files break in-Xcode CodeSign.
@@ -97,7 +120,14 @@ build_mac() {
   if [[ -d "$app" ]]; then
     resign_app "$app" macos
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || true
+    # Keep App2BuildMac in sync for any older paths that still look there.
+    mkdir -p "${MAC_MIRROR}/Build/Products/Debug"
+    stamp_info "$MAC_MIRROR"
+    rm -rf "${MAC_MIRROR}/Build/Products/Debug/App 2.app"
+    ditto --norsrc --noextattr "$app" "${MAC_MIRROR}/Build/Products/Debug/App 2.app"
+    strip_appledouble "${MAC_MIRROR}/Build/Products/Debug/App 2.app"
     echo "==> macOS product: $app"
+    echo "==> macOS mirror:  ${MAC_MIRROR}/Build/Products/Debug/App 2.app"
   else
     echo "error: macOS app missing at $app" >&2
     exit 1
@@ -105,7 +135,7 @@ build_mac() {
 }
 
 build_ios() {
-  echo "==> iOS → ${IOS_DD}"
+  echo "==> iOS → ${IOS_DD} (canonical Lexar project only)"
   stamp_info "$IOS_DD"
   strip_appledouble "${IOS_DD}/Build/Products"
   xcodebuild \
@@ -145,4 +175,4 @@ case "$TARGET" in
     ;;
 esac
 
-echo "==> Lexar builds finished"
+echo "==> Lexar builds finished (only ${CANONICAL_ROOT})"
