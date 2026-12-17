@@ -375,15 +375,12 @@ struct SessionPeakBar: View {
         if output.playing {
             return (latch.paint(left: output.left, right: output.right, rms: output.rms), true, mic)
         }
-        // Live pad hits paint channel peaks before the bus tap settles.
-        let padPeak = store.padChannels.map(\.peak).max() ?? 0
-        if padPeak > 0.04 {
-            let age = store.padChannels.map { Date().timeIntervalSince($0.peakedAt) }.min() ?? 1
-            if age < 0.45 {
-                let linear = max(0.0001, min(1, padPeak * max(0, 1 - age / 0.45)))
-                let db = max(-60, min(0, 20 * log10(linear)))
-                return (latch.paint(left: db, right: db, rms: db - 6), true, mic)
-            }
+        // Live pad hits paint before the bus tap settles (ObservationIgnored peaks).
+        let levels = (0..<min(8, store.padHitPeak.count)).map { store.padHitLevel(slot: $0) }
+        if let level = levels.max(), level > 0.04 {
+            let linear = max(0.0001, min(1, level))
+            let db = max(-60, min(0, 20 * log10(linear)))
+            return (latch.paint(left: db, right: db, rms: db - 6), true, mic)
         }
         if mic {
             let sample = store.audio.snapshot()

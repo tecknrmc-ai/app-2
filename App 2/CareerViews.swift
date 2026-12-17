@@ -285,42 +285,36 @@ struct TunerSheet: View {
 struct HardwareClick<Label: View>: View {
     var action: () -> Void
     @ViewBuilder var label: () -> Label
-    @State private var down = false
 
     var body: some View {
         #if os(macOS)
         // AppKit host — SwiftUI Button drops mouse-ups when TimelineView meters
         // rebuild the command bar; NSMenu still worked. Match Menu with real mouseDown.
         // fixedSize keeps the NSView from stretching and stealing pad/piano/timeline hits.
+        // No scale/opacity animation — those caused transport jitter under meter clocks.
         MacHardwareClick(action: fire) {
             label()
-                .scaleEffect(down ? 0.96 : 1)
-                .opacity(down ? 0.7 : 1)
-                .animation(.easeOut(duration: 0.08), value: down)
                 .frame(minWidth: 12, minHeight: 12)
         }
         .fixedSize()
+        .transaction { $0.animation = nil }
         #else
         Button(action: fire) {
             label()
-                .scaleEffect(down ? 0.96 : 1)
-                .opacity(down ? 0.7 : 1)
-                .animation(.easeOut(duration: 0.08), value: down)
                 .frame(minWidth: 12, minHeight: 12)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
+        .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         #endif
     }
 
     private func fire() {
-        down = true
         PlatformHaptics.medium()
         action()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { down = false }
     }
 }
 
@@ -336,23 +330,17 @@ private struct MacHardwareClick<Label: View>: NSViewRepresentable {
 
     func updateNSView(_ nsView: MacClickNSView<Label>, context: Context) {
         nsView.action = action
-        nsView.rootView = label()
+        // Skip host refresh while pressed so play/stop never thrash mid-click.
+        guard nsView.isPressed == false else { return }
+        nsView.applyRootView(label())
     }
 }
 
 private final class MacClickNSView<Label: View>: NSView {
     var action: () -> Void
     private let host: NSHostingView<Label>
-    private var pressed = false
-
-    var rootView: Label {
-        get { host.rootView }
-        set {
-            host.rootView = newValue
-            invalidateIntrinsicContentSize()
-            needsLayout = true
-        }
-    }
+    private(set) var isPressed = false
+    private var lastFit = NSSize.zero
 
     init(rootView: Label, action: @escaping () -> Void) {
         self.action = action
@@ -368,10 +356,22 @@ private final class MacClickNSView<Label: View>: NSView {
             host.topAnchor.constraint(equalTo: topAnchor),
             host.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
+        lastFit = host.fittingSize
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func applyRootView(_ view: Label) {
+        host.rootView = view
+        let fit = host.fittingSize
+        // Only invalidate layout when the control actually changed size.
+        if abs(fit.width - lastFit.width) > 0.5 || abs(fit.height - lastFit.height) > 0.5 {
+            lastFit = fit
+            invalidateIntrinsicContentSize()
+            needsLayout = true
+        }
+    }
 
     override var intrinsicContentSize: NSSize {
         let size = host.fittingSize
@@ -383,29 +383,26 @@ private final class MacClickNSView<Label: View>: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // Only the label’s fitted rect — never a stretched parent frame.
-        let fit = host.fittingSize
-        let area = CGRect(x: 0, y: bounds.height - fit.height, width: fit.width, height: fit.height)
-            .integral
-        return area.contains(point) ? self : nil
+        // Prefer our laid-out bounds — fittingSize can flicker while SwiftUI updates the host.
+        bounds.contains(point) ? self : nil
     }
 
     override func mouseDown(with event: NSEvent) {
-        pressed = true
+        isPressed = true
         window?.makeFirstResponder(self)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        pressed = hitTest(local) != nil
+        isPressed = bounds.contains(local)
     }
 
     override func mouseUp(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        if pressed, hitTest(local) != nil {
+        if isPressed, bounds.contains(local) {
             action()
         }
-        pressed = false
+        isPressed = false
     }
 }
 #endif
@@ -1086,8 +1083,7 @@ struct BeatPadView: View {
         let tint = Color(hex: colors[slot])
         // 12 Hz is enough for pad meters and keeps macOS from thrashing the main thread.
         return TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { context in
-            let age = context.date.timeIntervalSince(lane.peakedAt)
-            let level = lane.mute ? 0 : lane.peak * max(0, 1 - age / 0.45) * lane.volume
+            let level = store.padHitLevel(slot: slot, at: context.date)
             let decibels = level <= 0.001 ? -60.0 : min(0, 20 * log10(level))
             let meter = MeterState(left: decibels, right: decibels, rms: decibels, holdL: decibels, holdR: decibels, clipL: decibels >= -1, clipR: decibels >= -1)
             CompactSideStrip(
@@ -4398,12 +4394,15 @@ private struct PadTransportButton: View {
                     .fill(RadialGradient(colors: [Color(hex: "2A2E36"), RMC136CTheme.wellDark], center: .center, startRadius: 2, endRadius: 20))
                     .frame(width: 36, height: 36)
                     .overlay(Circle().stroke(active ? glow : glow.opacity(0.45), lineWidth: 1.5))
-                    .shadow(color: glow.opacity(active ? 0.75 : 0.25), radius: active ? 6 : 3)
+                    // Fixed shadow radius — active glow used to resize the hit target every play toggle.
+                    .shadow(color: glow.opacity(active ? 0.55 : 0.25), radius: 4)
                 Image(systemName: icon)
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(active ? glow : .white.opacity(0.85))
             }
+            .frame(width: 36, height: 36)
         }
+        .transaction { $0.animation = nil }
     }
 }
 

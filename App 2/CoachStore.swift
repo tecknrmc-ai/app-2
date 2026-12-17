@@ -180,13 +180,17 @@ final class CoachStore {
     var playingBeatId: String?
     var selectedBeatId = CoachCatalog.beats[0].id
     var licenses: [String: String] = [:]
-    var beatStep = -1
+    /// Pattern step LED only — never observe (would rebuild transport every tick).
+    @ObservationIgnored var beatStep = -1
 
     var tracks = CoachCatalog.seedTracks()
     var selectedTrackId = "trk-lead"
     var bpm = 142
     /// Painted by a clock, not by SwiftUI. Observing this redrew the whole studio every frame.
     @ObservationIgnored var playhead = 1.0
+    /// Pad hit meters — separate from `padChannels` so play hits do not rebuild transport.
+    @ObservationIgnored var padHitPeak: [Double] = Array(repeating: 0, count: 8)
+    @ObservationIgnored var padHitAt: [Date] = Array(repeating: .distantPast, count: 8)
     var songBars = 16
     var songSections: [SongMark] = []
     var sectionDraft = "Intro"
@@ -1009,16 +1013,21 @@ final class CoachStore {
 
     /// Starts the arrangement clock. Pad recording uses an empty timeline, so playback can run with only the metronome.
     private func startArrangement(allowEmpty: Bool) {
-        warmStudioAudio()
-        _ = audio.setPlaybackDevice(id: playbackDeviceID)
+        // Flip transport first so the play button settles before heavier audio work.
         playhead = max(1, playhead)
         if loopOn, playhead >= loopEnd {
             playhead = loopStart
         }
+        playingBeatId = "arrangement"
+        refreshClock()
+        warmStudioAudio()
+        _ = audio.setPlaybackDevice(id: playbackDeviceID)
         let voices = stripVoices()
         audio.setTempo(bpm)
         if voices.isEmpty {
             guard allowEmpty else {
+                playingBeatId = nil
+                refreshClock()
                 flash("Add a song file to a strip. Empty strips stay silent.")
                 return
             }
@@ -1027,13 +1036,15 @@ final class CoachStore {
             let started = audio.playStrips(voices)
             if started == 0 {
                 flash("Couldn't open the audio on the strips")
-                if allowEmpty == false { return }
+                if allowEmpty == false {
+                    playingBeatId = nil
+                    refreshClock()
+                    return
+                }
             }
         }
-        playingBeatId = "arrangement"
         pushMix()
         audio.setClick(on: clickOn || countingIn, gain: max(clickGain, countingIn ? 0.45 : 0), bpm: bpm, playhead: playhead, playing: true)
-        refreshClock()
     }
 
     var loopEnd: Double { loopStart + loopBars }
@@ -2005,9 +2016,9 @@ final class CoachStore {
         if gain > 0.02 {
             audio.playStudioPad(slot, velocity: gain, file: file, pan: Float(lane.pan), trimStart: lane.trimStart, trimEnd: lane.trimEnd)
         }
-        selectedPad = slot
-        padChannels[slot].peak = Double(velocity)
-        padChannels[slot].peakedAt = Date()
+        // Sequencer hits must not flip selectedPad — that rebuilt the whole pad chrome.
+        if capture, selectedPad != slot { selectedPad = slot }
+        paintPadHit(slot: slot, velocity: Double(velocity))
         guard gain > 0.02 else { return }
         let punched = recordMode == "pads" && countPunchBeat >= 0 && audio.clickBeatNow + 0.03 >= Double(countPunchBeat)
         let recording = capture && recordMode == "pads" && ((isRecording && countingIn == false && recordStartedAt != nil) || punched)
@@ -2065,9 +2076,23 @@ final class CoachStore {
         guard padChannels.indices.contains(slot) else { return }
         let lane = padChannels[slot]
         let file = fileName.flatMap(resolvedPadURL)
-        padChannels[slot].peak = 0.9
-        padChannels[slot].peakedAt = Date()
+        paintPadHit(slot: slot, velocity: 0.9)
         audio.playStudioPad(slot, velocity: Float(max(0.2, lane.volume)) * 0.9 * rmpadGroupGain(), file: file, pan: Float(lane.pan))
+    }
+
+    /// Meter paint only — must not touch observed `padChannels` or transport rebuilds every hit.
+    private func paintPadHit(slot: Int, velocity: Double) {
+        guard padHitPeak.indices.contains(slot) else { return }
+        padHitPeak[slot] = velocity
+        padHitAt[slot] = Date()
+    }
+
+    func padHitLevel(slot: Int, at date: Date = Date()) -> Double {
+        guard padHitPeak.indices.contains(slot), padChannels.indices.contains(slot) else { return 0 }
+        let lane = padChannels[slot]
+        if lane.mute { return 0 }
+        let age = date.timeIntervalSince(padHitAt[slot])
+        return padHitPeak[slot] * max(0, 1 - age / 0.45) * lane.volume
     }
 
     /// Pad lanes sum into the single RMPAD arrangement channel.
@@ -4423,11 +4448,13 @@ final class CoachStore {
         } else {
             lastSeqStep = -1
         }
+        // Do not re-arm the click every frame — that re-schedules buffers and hiccups playback.
         let clicking = playingBeatId != nil || countingIn
-        audio.setClick(on: clickOn || countingIn, gain: max(clickGain, countingIn ? 0.45 : 0), bpm: bpm, playhead: playhead, playing: clicking)
         if clicking, clickOn || countingIn {
-            countIn = (audio.clickQuarterIndex % 4) + 1
-        } else if countingIn == false {
+            audio.advanceClickSchedule(playhead: playhead)
+            let next = (audio.clickQuarterIndex % 4) + 1
+            if countIn != next { countIn = next }
+        } else if countingIn == false, countIn != 0 {
             countIn = 0
         }
         let sample = audio.snapshot()
@@ -4472,9 +4499,7 @@ final class CoachStore {
         for track in tracks {
             let reading: (left: Double, right: Double, rms: Double, playing: Bool)
             if let slot = padSlot(track.id), padChannels.indices.contains(slot) {
-                let lane = padChannels[slot]
-                let age = now - lane.peakedAt.timeIntervalSince1970
-                let level = lane.mute ? 0 : lane.peak * max(0, 1 - age / 0.5) * lane.volume
+                let level = padHitLevel(slot: slot, at: Date(timeIntervalSince1970: now))
                 let decibels = level <= 0.001 ? -60.0 : min(0, 20 * log10(level))
                 reading = (decibels, decibels, decibels, level > 0.02)
             } else if track.id == "trk-master" {

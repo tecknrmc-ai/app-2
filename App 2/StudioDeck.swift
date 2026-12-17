@@ -232,15 +232,16 @@ struct StudioDeck: View {
             StudioToggle(system: "arrow.uturn.forward", title: "Redo", on: store.canRedo, tint: .white) {
                 store.redo()
             }
-            HardwareClick { showBars = true } label: {
-                // MacHardwareClick hosts this in AppKit, so TimelineView can tick without killing the click.
-                TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { _ in
-                    HStack(spacing: 10) {
-                        readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
-                        readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
-                    }
+            // Clock paints alone — never wrap TimelineView inside HardwareClick (that relaid out play controls).
+            TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { _ in
+                HStack(spacing: 10) {
+                    readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
+                    readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
                 }
             }
+            .contentShape(Rectangle())
+            .onTapGesture { showBars = true }
+            .transaction { $0.animation = nil }
             tempoStepper
             Menu {
                 Picker("Key", selection: $store.tuneKey) {
@@ -368,23 +369,21 @@ struct StudioDeck: View {
     }
 
     private var transportButtons: some View {
-        HStack(spacing: 8) {
-            TransportGlyph(system: "backward.end.fill") { store.skipToStart() }
-            TransportGlyph(system: store.playingBeatId == nil ? "play.fill" : "pause.fill", prominent: store.playingBeatId != nil) {
-                store.toggleArrangement()
-            }
-            TransportGlyph(system: "stop.fill") { store.stopTransport(rewind: true) }
-            TransportGlyph(system: store.monitorOn ? "mic.fill" : "mic.slash", tint: store.monitorOn ? .coachMint : .white) {
-                store.toggleMonitor()
-            }
-            TransportGlyph(system: store.isRecording ? "stop.circle.fill" : "record.circle", tint: .coachRose, prominent: store.isRecording) {
-                store.toggleRecord()
-            }
-            TransportGlyph(system: store.clickOn ? "metronome.fill" : "metronome", tint: store.clickOn ? .coachAmber : .white) {
-                store.toggleClick()
-            }
-            TransportGlyph(system: "plus") { store.simulateTake() }
-        }
+        // Snapshot only transport flags so meter/playhead clocks cannot rebuild this cluster.
+        TransportCluster(
+            playing: store.playingBeatId != nil,
+            recording: store.isRecording,
+            monitoring: store.monitorOn,
+            clickOn: store.clickOn,
+            onSkip: { store.skipToStart() },
+            onPlayPause: { store.toggleArrangement() },
+            onStop: { store.stopTransport(rewind: true) },
+            onMonitor: { store.toggleMonitor() },
+            onRecord: { store.toggleRecord() },
+            onClick: { store.toggleClick() },
+            onAdd: { store.simulateTake() }
+        )
+        .equatable()
     }
 
     private var channelMenu: some View {
@@ -3148,71 +3147,72 @@ struct TransportLEDStrip: View {
     var onBars: (() -> Void)? = nil
 
     var body: some View {
-        // 4 Hz clock paint — avoids thrashing the pad page on every playhead tick.
-        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            HStack(spacing: 10) {
-                ledCell("BAR", CoachFormat.barClock(store.playhead, bars: store.songBars), accent)
-                ledCell("TIME", CoachFormat.timeClock(store.playhead, bpm: store.bpm), Color.coachMint)
-                HStack(spacing: 4) {
-                    Button { store.nudgeTempo(-1) } label: {
-                        Image(systemName: "minus").font(.system(size: 10, weight: .bold))
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 10) {
+            // Clock paint only — keep BPM / bars buttons outside so they do not rebuild at 4 Hz.
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                HStack(spacing: 10) {
+                    ledCell("BAR", CoachFormat.barClock(store.playhead, bars: store.songBars), accent)
+                    ledCell("TIME", CoachFormat.timeClock(store.playhead, bpm: store.bpm), Color.coachMint)
+                }
+            }
+            .allowsHitTesting(false)
+            HStack(spacing: 4) {
+                HardwareClick { store.nudgeTempo(-1) } label: {
+                    Image(systemName: "minus").font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                }
+                VStack(spacing: 0) {
+                    Text("\(store.bpm)")
+                        .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                    Text("BPM")
+                        .font(.system(size: 7, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .frame(minWidth: 34)
+                HardwareClick { store.nudgeTempo(1) } label: {
+                    Image(systemName: "plus").font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if showsBars {
+                HardwareClick { onBars?() } label: {
                     VStack(spacing: 0) {
-                        Text("\(store.bpm)")
+                        Text("\(store.songBars)")
                             .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                        Text("BPM")
+                        Text("BARS")
                             .font(.system(size: 7, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.45))
                     }
-                    .frame(minWidth: 34)
-                    Button { store.nudgeTempo(1) } label: {
-                        Image(systemName: "plus").font(.system(size: 10, weight: .bold))
-                    }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(Color.coachAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundStyle(Color.coachAmber)
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                if showsBars {
-                    Button {
-                        onBars?()
-                    } label: {
-                        VStack(spacing: 0) {
-                            Text("\(store.songBars)")
-                                .font(.system(size: 13, weight: .heavy, design: .monospaced))
-                            Text("BARS")
-                                .font(.system(size: 7, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.45))
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(Color.coachAmber.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .foregroundStyle(Color.coachAmber)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Change how many bars the arrangement uses, from 4 to 128.")
-                }
-                if showTitle {
-                    Spacer(minLength: 4)
-                    Text(store.displaySongTitle)
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .foregroundStyle(accent)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.35), in: Capsule())
-                }
+                .help("Change how many bars the arrangement uses, from 4 to 128.")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.black.opacity(0.55))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
-            )
+            if showTitle {
+                Spacer(minLength: 4)
+                Text(store.displaySongTitle)
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.35), in: Capsule())
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.black.opacity(0.55))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(accent.opacity(0.35), lineWidth: 1))
+        )
+        .transaction { $0.animation = nil }
     }
 
     private func ledCell(_ label: String, _ value: String, _ tint: Color) -> some View {
@@ -3228,6 +3228,41 @@ struct TransportLEDStrip: View {
     }
 }
 
+/// Fixed-size transport strip — equatable so meter ticks do not rebuild glyphs.
+private struct TransportCluster: View, Equatable {
+    var playing: Bool
+    var recording: Bool
+    var monitoring: Bool
+    var clickOn: Bool
+    var onSkip: () -> Void
+    var onPlayPause: () -> Void
+    var onStop: () -> Void
+    var onMonitor: () -> Void
+    var onRecord: () -> Void
+    var onClick: () -> Void
+    var onAdd: () -> Void
+
+    static func == (lhs: TransportCluster, rhs: TransportCluster) -> Bool {
+        lhs.playing == rhs.playing
+            && lhs.recording == rhs.recording
+            && lhs.monitoring == rhs.monitoring
+            && lhs.clickOn == rhs.clickOn
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TransportGlyph(system: "backward.end.fill", action: onSkip)
+            TransportGlyph(system: playing ? "pause.fill" : "play.fill", prominent: playing, action: onPlayPause)
+            TransportGlyph(system: "stop.fill", action: onStop)
+            TransportGlyph(system: monitoring ? "mic.fill" : "mic.slash", tint: monitoring ? .coachMint : .white, action: onMonitor)
+            TransportGlyph(system: recording ? "stop.circle.fill" : "record.circle", tint: .coachRose, prominent: recording, action: onRecord)
+            TransportGlyph(system: clickOn ? "metronome.fill" : "metronome", tint: clickOn ? .coachAmber : .white, action: onClick)
+            TransportGlyph(system: "plus", action: onAdd)
+        }
+        .transaction { $0.animation = nil }
+    }
+}
+
 struct TransportGlyph: View {
     var system: String
     var tint: Color = .white
@@ -3237,7 +3272,8 @@ struct TransportGlyph: View {
     var body: some View {
         HardwareClick(action: action) {
             Image(systemName: system)
-                .font(.system(size: prominent ? 18 : 14, weight: .semibold))
+                // Fixed metrics — never grow/shrink on play/pause (that jittered the whole bar).
+                .font(.system(size: 15, weight: .semibold))
                 .frame(width: 36, height: 36)
                 .foregroundStyle(prominent ? Color.black : tint)
                 .background(prominent ? Color.white : Color.white.opacity(0.1), in: Circle())

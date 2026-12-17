@@ -222,6 +222,13 @@ final class StudioAudio {
         scheduleUpcomingClicks()
     }
 
+    /// Light path used by the 30 Hz UI clock — schedules ahead without re-arming/restarting the click.
+    func advanceClickSchedule(playhead: Double) {
+        guard clickOn, transportClick, clickAnchorHost != nil else { return }
+        clickWatchPlayhead = playhead
+        scheduleUpcomingClicks()
+    }
+
     private func reanchorClick(beat: Double) {
         clickNode.stop()
         clickNode.play()

@@ -1214,13 +1214,17 @@ struct PageTransport: View {
     @Environment(CoachStore.self) private var store
 
     var body: some View {
-        HStack(spacing: 6) {
+        let playing = store.playingBeatId != nil
+        let recording = store.isRecording
+        let clickOn = store.clickOn
+        return HStack(spacing: 6) {
             transportButton("backward.end.fill", Color.coachAmber) { store.skipToStart() }
-            transportButton(store.playingBeatId == nil ? "play.fill" : "pause.fill", Color.coachAmber) { store.togglePadClock() }
+            transportButton(playing ? "pause.fill" : "play.fill", Color.coachAmber) { store.togglePadClock() }
             transportButton("stop.fill", Color.white.opacity(0.8)) { store.stopTransport(rewind: true) }
-            transportButton("record.circle", store.isRecording ? Color.coachRose : Color.white.opacity(0.7)) { store.toggleRecord() }
-            transportButton(store.clickOn ? "metronome.fill" : "metronome", store.clickOn ? Color.coachMint : Color.white.opacity(0.7)) { store.toggleClick() }
+            transportButton("record.circle", recording ? Color.coachRose : Color.white.opacity(0.7)) { store.toggleRecord() }
+            transportButton(clickOn ? "metronome.fill" : "metronome", clickOn ? Color.coachMint : Color.white.opacity(0.7)) { store.toggleClick() }
         }
+        .transaction { $0.animation = nil }
     }
 
     private func transportButton(_ icon: String, _ tint: Color, action: @escaping () -> Void) -> some View {
