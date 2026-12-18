@@ -296,26 +296,30 @@ struct HardwareFader: View {
 
     var body: some View {
         GeometryReader { geo in
-            let height = max(geo.size.height, 80)
-            let capHeight: CGFloat = 36
+            let height = max(geo.size.height, 40)
+            // Smaller cap so a short travel still reads as an SSL fader.
+            let capHeight: CGFloat = min(22, max(14, height * 0.32))
             let usableHeight = max(1, height - capHeight)
             let yPos = (1 - min(1, max(0, value))) * usableHeight
+            let tickLabels = height < 56
+                ? ["+12", "0", "-12", "-60"]
+                : ["+12", "+6", "0", "-6", "-12", "-24", "-36", "-60"]
 
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
-                    ForEach(["+12", "+6", "0", "-6", "-12", "-24", "-36", "-60"], id: \.self) { label in
+                    ForEach(tickLabels, id: \.self) { label in
                         HStack(spacing: 2) {
                             Text(label)
-                                .font(.system(size: 7, weight: .medium, design: .monospaced))
+                                .font(.system(size: height < 56 ? 6 : 7, weight: .medium, design: .monospaced))
                                 .foregroundStyle(ConsoleTheme.textSecondary.opacity(0.75))
-                                .frame(width: 18, alignment: .trailing)
+                                .frame(width: 16, alignment: .trailing)
                                 .monospacedDigit()
                             Spacer(minLength: 0)
                             Rectangle()
                                 .fill(Color.white.opacity(label == "0" ? 0.35 : 0.14))
-                                .frame(width: label == "0" ? 8 : 5, height: 0.5)
+                                .frame(width: label == "0" ? 7 : 4, height: 0.5)
                         }
-                        if label != "-60" { Spacer(minLength: 0) }
+                        if label != tickLabels.last { Spacer(minLength: 0) }
                     }
                 }
                 .padding(.vertical, capHeight / 2)
@@ -323,9 +327,9 @@ struct HardwareFader: View {
 
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.black.opacity(0.85))
-                    .frame(width: 5, height: height - 8)
+                    .frame(width: 4, height: max(8, height - 6))
                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.1), lineWidth: 0.5))
-                    .padding(.top, 4)
+                    .padding(.top, 2)
                     .allowsHitTesting(false)
 
                 ZStack {
@@ -342,19 +346,18 @@ struct HardwareFader: View {
                                 endPoint: .bottom
                             )
                         )
-                        .frame(width: 26, height: capHeight)
+                        .frame(width: 22, height: capHeight)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black.opacity(0.75), lineWidth: 0.8))
-                        .shadow(color: .black.opacity(0.7), radius: 3, y: 2)
+                        .shadow(color: .black.opacity(0.7), radius: 2, y: 1)
 
                     Rectangle()
                         .fill(Color(consoleHex: 0x1E2028))
-                        .frame(width: 18, height: 2)
+                        .frame(width: 14, height: 1.5)
                 }
                 .offset(y: yPos)
                 .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: height)
-            // Full-height grab — cap-only overlays were missing fader drags on macOS.
             .contentShape(Rectangle())
             .controlGrab { drag in
                 let newValue = 1 - (drag.location.y - capHeight / 2) / usableHeight
@@ -363,7 +366,6 @@ struct HardwareFader: View {
                 withAnimation(.spring(response: 0.2)) { value = 60.0 / 72.0 }
             }
         }
-        .frame(minHeight: 56)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

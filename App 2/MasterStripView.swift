@@ -7,7 +7,7 @@ struct MasterStripView: View {
     var stripWidth: CGFloat = ConsoleTheme.masterWidth
     var compact: Bool = false
 
-    private var faderHeight: CGFloat { compact ? 72 : 112 }
+    private var faderHeight: CGFloat { compact ? 52 : 64 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,16 +15,16 @@ struct MasterStripView: View {
                 .frame(height: 3)
                 .shadow(color: ConsoleTheme.cyan.opacity(0.9), radius: 3, y: 1)
 
-            VStack(spacing: compact ? 4 : 5) {
+            VStack(spacing: compact ? 4 : 6) {
                 HStack {
                     Text(master.name.isEmpty ? "Master" : master.name)
-                        .font(.system(size: compact ? 9 : 11, weight: .black, design: .monospaced))
+                        .font(.system(size: compact ? 10 : 12, weight: .black, design: .monospaced))
                         .foregroundStyle(ConsoleTheme.cyan)
                         .lineLimit(2)
                         .minimumScaleFactor(0.55)
                     Spacer(minLength: 0)
                     Image(systemName: "slider.vertical.3")
-                        .font(.system(size: compact ? 8 : 10))
+                        .font(.system(size: compact ? 9 : 11))
                         .foregroundStyle(ConsoleTheme.cyan)
                 }
 
@@ -40,14 +40,16 @@ struct MasterStripView: View {
                 }
 
                 loudnessCard
+                    .frame(maxHeight: .infinity)
                 if compact == false {
                     VectorscopeView(phase: phase)
-                        .frame(height: 48)
+                        .frame(minHeight: 56)
+                        .frame(maxHeight: .infinity)
                     DynamicsGraph(threshold: $master.threshold, accent: ConsoleTheme.amber)
-                        .frame(height: 40)
+                        .frame(minHeight: 48)
+                        .frame(maxHeight: .infinity)
                 }
-                RotaryKnob(value: $master.pan, size: compact ? 22 : 26, accent: ConsoleTheme.cyan, label: compact ? nil : "L   C   R")
-                Spacer(minLength: 2)
+                RotaryKnob(value: $master.pan, size: compact ? 26 : 30, accent: ConsoleTheme.cyan, label: compact ? nil : "L   C   R")
                 faderRow
                 Text("MASTER")
                     .font(.system(size: compact ? 8 : 9, weight: .heavy, design: .monospaced))
@@ -59,7 +61,7 @@ struct MasterStripView: View {
                     .overlay(RoundedRectangle(cornerRadius: 3).stroke(ConsoleTheme.cyan.opacity(0.6), lineWidth: 0.6))
             }
             .padding(.horizontal, compact ? 4 : 6)
-            .padding(.top, 4)
+            .padding(.top, 5)
             .padding(.bottom, 5)
         }
         .frame(width: stripWidth)
@@ -90,7 +92,7 @@ struct MasterStripView: View {
                     .foregroundStyle(ConsoleTheme.textSecondary)
             }
         }
-        .frame(height: compact ? 56 : 82)
+        .frame(minHeight: compact ? 64 : 88)
         .padding(compact ? 4 : 6)
         .background(ConsoleTheme.moduleDeep)
         .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -99,30 +101,30 @@ struct MasterStripView: View {
 
     private var faderRow: some View {
         HStack(spacing: 5) {
-            VStack(spacing: 3) {
-                StripToggleButton(title: "S", isOn: $master.solo, activeColor: ConsoleTheme.amber, height: 18)
-                    .frame(width: 20)
-                StripToggleButton(title: "M", isOn: $master.mute, activeColor: ConsoleTheme.cyan, height: 18)
-                    .frame(width: 20)
-                StripToggleButton(title: "R", isOn: $master.recordArm, activeColor: ConsoleTheme.red, height: 18)
-                    .frame(width: 20)
+            VStack(spacing: 2) {
+                StripToggleButton(title: "S", isOn: $master.solo, activeColor: ConsoleTheme.amber, height: 16)
+                    .frame(width: 18)
+                StripToggleButton(title: "M", isOn: $master.mute, activeColor: ConsoleTheme.cyan, height: 16)
+                    .frame(width: 18)
+                StripToggleButton(title: "R", isOn: $master.recordArm, activeColor: ConsoleTheme.red, height: 16)
+                    .frame(width: 18)
                 Spacer(minLength: 0)
             }
-            .frame(width: 20)
+            .frame(width: 18)
 
             HardwareFader(value: $master.fader)
                 .frame(maxWidth: .infinity)
-                .frame(maxHeight: .infinity)
+                .frame(height: faderHeight - 6)
 
             HStack(spacing: 3) {
-                SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: compact ? 18 : 22, width: compact ? 5 : 6)
-                SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: compact ? 18 : 22, width: compact ? 5 : 6)
+                SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: compact ? 10 : 12, width: compact ? 5 : 6)
+                SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: compact ? 10 : 12, width: compact ? 5 : 6)
             }
-            .padding(.vertical, 4)
+            .frame(height: faderHeight - 8)
         }
-        .frame(minHeight: faderHeight)
-        .frame(maxHeight: .infinity)
-        .padding(4)
+        .frame(height: faderHeight)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 2)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))

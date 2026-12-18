@@ -282,25 +282,25 @@ enum ConsoleTheme {
     static let magenta = Color(consoleHex: 0xA855F7)
     static let indigo = Color(consoleHex: 0x6366F1)
 
-    /// Full mixer / RMPad / piano mixer — readable, not oversized (whole strip fits).
+    /// SSL-style strip width — roomy enough to read, not oversized.
     #if os(iOS)
-    static let channelWidth: CGFloat = 128
-    static let masterWidth: CGFloat = 128
-    static let sideChannelWidth: CGFloat = 88
-    #else
-    static let channelWidth: CGFloat = 156
-    static let masterWidth: CGFloat = 156
-    /// Studio home Channel chrome beside arrangement (narrower than mixer strips).
+    static let channelWidth: CGFloat = 142
+    static let masterWidth: CGFloat = 142
     static let sideChannelWidth: CGFloat = 100
+    #else
+    static let channelWidth: CGFloat = 176
+    static let masterWidth: CGFloat = 176
+    /// Studio home Channel chrome beside arrangement (narrower than mixer strips).
+    static let sideChannelWidth: CGFloat = 112
     #endif
-    static let stripSpacing: CGFloat = 3
+    static let stripSpacing: CGFloat = 4
 
-    /// Prefer dense strip modules so the whole strip stays visible in the column.
+    /// Dense modules only on short columns (phones / split mixer).
     static func stripCompact(forHeight height: CGFloat) -> Bool {
         #if os(iOS)
-        return true
+        return height < 620
         #else
-        return height < 700
+        return height < 560
         #endif
     }
 }
