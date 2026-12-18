@@ -519,10 +519,6 @@ struct RMPadMenuPanel: View {
             row(onPadOrPiano && store.showPadGroupMixer ? "Close Mixer" : "Mixer", "slider.vertical.3") {
                 openMixer()
             }
-            row(store.filmFull ? "Close Video Edit" : "Video Edit", "film") {
-                if store.filmFull { store.closeFilmScreen() }
-                else { store.openFilmScreen() }
-            }
             row(store.padPianoMode ? "Pad Mode" : "Piano", store.padPianoMode ? "square.grid.2x2.fill" : "pianokeys") {
                 if store.padPianoMode { store.closePadPianoSurface() }
                 else { store.openPianoScreen() }

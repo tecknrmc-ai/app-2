@@ -102,12 +102,6 @@ final class CoachStore {
     }
     var padFull = false
     var pianoFull = false
-    /// Film / Video Edit page — timeline-synced clip editor.
-    var filmFull = false
-    var filmClipURL: URL?
-    var filmInPoint: Double = 0
-    var filmOutPoint: Double = 0
-    var filmMarkers: [Double] = []
     /// Opens the studio settings sheet from the shared page menu.
     var showStudioSettings = false
     var showStudioMetro = false
@@ -531,7 +525,6 @@ final class CoachStore {
         padFull = true
         arrangementFull = false
         pianoFull = false
-        filmFull = false
         padPianoMode = false
         dawLandscape = false
         showPadArrangement = false
@@ -560,7 +553,6 @@ final class CoachStore {
         showPadArrangement = false
         padFull = false
         pianoFull = false
-        filmFull = false
         padPianoMode = false
         arrangementFull = true
         tab = .studio
@@ -568,36 +560,6 @@ final class CoachStore {
         showProjects = false
         onboarded = true
         sessionOpen = true
-    }
-
-    func openFilmScreen() {
-        filmFull = true
-        padFull = false
-        pianoFull = false
-        padPianoMode = false
-        arrangementFull = false
-        dawLandscape = false
-        showPadArrangement = false
-        showPadGroupMixer = false
-        tab = .studio
-        sessionOpen = true
-        onboarded = true
-        warmStudioAudio()
-    }
-
-    func closeFilmScreen() {
-        filmFull = false
-        if arrangementFull == false {
-            arrangementFull = true
-            tab = .studio
-        }
-    }
-
-    /// Writable media folder for Film / Video Edit imports and exports.
-    func filmFileURL(_ name: String) -> URL {
-        let folder = stemsURL.appendingPathComponent("Film", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent(name)
     }
 
     func startNewFile() {
@@ -696,7 +658,6 @@ final class CoachStore {
         pianoFromPad = false
         pianoFull = true
         padFull = false
-        filmFull = false
         padPianoMode = false
         padMapSlot = nil
         padQuickKeys = false
@@ -1388,7 +1349,6 @@ final class CoachStore {
         showSequencer = false
         showPadArrangement = false
         pianoFull = false
-        filmFull = false
         padFull = false
         padPianoMode = false
         padQuickKeys = false
@@ -3113,7 +3073,6 @@ final class CoachStore {
         arrangementFull = true
         padFull = false
         pianoFull = false
-        filmFull = false
         subview = .timeline
         tab = .studio
         sessionOpen = true
