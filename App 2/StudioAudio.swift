@@ -57,6 +57,9 @@ final class StudioAudio {
     private var fileVoices: [(id: String, player: AVAudioPlayer, start: TimeInterval, gain: Float, pan: Float)] = []
     private var clipStops: [Timer] = []
     private var appliedCents: Float = 0
+    private var vibratoPhase: Double = 0
+    private var driftPhase: Double = 0
+    private var humanizeOffset: Float = 0
     private var recordTuned = false
     private var vocalFileLive = false
     private var stripPlayers: [(id: String, player: AVAudioPlayerNode, mixer: AVAudioMixerNode)] = []
@@ -305,9 +308,40 @@ final class StudioAudio {
     }
 
     /// Moves the live vocal toward the scale note. Retune time is how fast the pitch catches.
-    func chasePitch(sourceHz: Double, targetHz: Double, retuneMs: Int, formant: Int, reverb: Double, enabled: Bool, monitor: Bool, strength: Double = 1) {
+    func chasePitch(
+        sourceHz: Double,
+        targetHz: Double,
+        retuneMs: Int,
+        formant: Int,
+        reverb: Double,
+        enabled: Bool,
+        monitor: Bool,
+        strength: Double = 1,
+        flexTune: Double = 0,
+        humanize: Double = 0,
+        vibrato: Double = 0,
+        pitchDrift: Double = 0,
+        modern: Bool = true,
+        leadTracking: Bool = false,
+        tenorRange: Bool = false
+    ) {
         prepareIfNeeded()
-        let amount = Float(max(0, min(1, strength)))
+        var amount = Float(max(0, min(1, strength)))
+        // Flex-Tune softens hard snaps when the singer is already near the note.
+        if enabled, sourceHz > 55, targetHz > 55, flexTune > 0.5 {
+            let centsOff = abs(1200 * log2(sourceHz / targetHz))
+            let flex = Float(min(1, max(0, flexTune / 100)))
+            let near = Float(max(0, min(1, 1 - (centsOff / 80))))
+            amount *= max(0.25, 1 - flex * near * 0.55)
+        }
+        // Range gate — Alto favors mid register; Tenor allows lower fundamentals.
+        if enabled, sourceHz > 55 {
+            let lo = tenorRange ? 90.0 : 140.0
+            let hi = leadTracking ? 1200.0 : 980.0
+            if sourceHz < lo || sourceHz > hi {
+                amount *= 0.35
+            }
+        }
         let desired: Float
         if enabled, amount > 0.01, sourceHz > 55, targetHz > 55 {
             let raw = 1200 * log2(targetHz / sourceHz)
@@ -315,10 +349,24 @@ final class StudioAudio {
         } else {
             desired = 0
         }
-        let follow = retuneMs <= 1 ? 1 : Float(min(1, (1.0 / 30.0) / (Double(retuneMs) / 1000.0)))
+        var follow = retuneMs <= 1 ? 1 : Float(min(1, (1.0 / 30.0) / (Double(retuneMs) / 1000.0)))
+        if modern { follow = min(1, follow * 1.35) }
+        if leadTracking { follow = min(1, follow * 1.2) }
+        // Humanize: slow random offset so snaps feel less robotic.
+        let humanAmt = Float(min(1, max(0, humanize / 100)))
+        if enabled, humanAmt > 0.01 {
+            humanizeOffset += (Float.random(in: -12...12) * humanAmt - humanizeOffset) * 0.08
+        } else {
+            humanizeOffset *= 0.85
+        }
+        vibratoPhase += 0.18 + (vibrato / 100) * 0.35
+        driftPhase += 0.03 + (pitchDrift / 100) * 0.05
+        let vibCents = enabled ? Float(sin(vibratoPhase) * (vibrato / 100) * 18) : 0
+        let driftCents = enabled ? Float(sin(driftPhase * 0.37) * (pitchDrift / 100) * 10) : 0
         appliedCents += (desired - appliedCents) * follow
         if abs(appliedCents) < 1 { appliedCents = 0 }
-        timePitch.pitch = enabled ? appliedCents : 0
+        let out = appliedCents + humanizeOffset + vibCents + driftCents
+        timePitch.pitch = enabled ? out : 0
         timePitch.overlap = max(3, min(32, 8 + Float(formant) * 1.5))
         // Plate stays dry unless monitoring/recording with plate dialed in.
         if enabled || monitor {

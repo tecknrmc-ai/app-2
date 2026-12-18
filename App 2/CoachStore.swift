@@ -230,6 +230,21 @@ final class CoachStore {
     var loadedPlug = "audiotune"
     var tuneOn = false
     var tuneStrength = 80.0
+    /// Flex-Tune: natural pitch variation allowed near scale notes (0–100%).
+    var flexTune = 35.0
+    /// Softens hard snaps for a more human vocal take (0–100%).
+    var humanize = 20.0
+    var vibrato = 15.0
+    var pitchDrift = 8.0
+    /// Speed/Response rack: higher = faster catch-up.
+    var speedResponse = 78.0
+    var tuneModern = true
+    /// false = Vocal tracking, true = Lead tracking.
+    var tuneLeadTracking = false
+    /// false = Alto, true = Tenor.
+    var tuneTenorRange = false
+    /// Scale-lock pitch classes from the AutoTune piano strip.
+    var tuneLockedKeys: Set<Int> = [1, 3, 4, 6, 8, 9, 11]
     var pendingKind: TrackKind = .vocal
     var pendingStereo = false
     var canUndo: Bool { !undoStack.isEmpty }
@@ -237,10 +252,14 @@ final class CoachStore {
     private var undoStack: [(tracks: [DawTrack], songBars: Int)] = []
     private var redoStack: [(tracks: [DawTrack], songBars: Int)] = []
     private var lastRemember = Date.distantPast
-    var tuneKey = "F"
+    var tuneKey = "C#"
     var tuneScale = "Minor"
-    var retuneMs = 12
+    var retuneMs = 11
     var formant = 0
+    /// Live pitch trails for the AutoTune oscilloscope (raw + corrected Hz).
+    @ObservationIgnored var pitchTrailRaw: [Double] = Array(repeating: 0, count: 160)
+    @ObservationIgnored var pitchTrailCorr: [Double] = Array(repeating: 0, count: 160)
+    @ObservationIgnored private var pitchTrailWrite = 0
     var clickGain = 0.75
     var importingStems = false
     var importingPlugin = false
@@ -4538,17 +4557,33 @@ final class CoachStore {
         }
         let sample = audio.snapshot()
         let target = sample.hz > 55
-            ? PitchMath.snap(sample.hz, root: tuneKey, scale: tuneScale)
+            ? PitchMath.snap(
+                sample.hz,
+                root: tuneKey,
+                scale: tuneScale,
+                flexTune: flexTune,
+                lockedKeys: tuneLockedKeys.isEmpty ? nil : tuneLockedKeys
+            )
             : 0
+        pushPitchTrail(raw: sample.hz, corrected: target)
+        let responseBoost = 0.55 + (speedResponse / 100.0) * 1.2
+        let effectiveRetune = max(1, Int((Double(retuneMs) / responseBoost).rounded()))
         audio.chasePitch(
             sourceHz: sample.hz,
             targetHz: target,
-            retuneMs: retuneMs,
+            retuneMs: effectiveRetune,
             formant: formant,
             reverb: reverb,
             enabled: tuneOn && tuneTargetArmed && (monitorOn || isRecording),
             monitor: monitorOn || isRecording,
-            strength: tuneStrength / 100
+            strength: tuneStrength / 100,
+            flexTune: flexTune,
+            humanize: humanize,
+            vibrato: vibrato,
+            pitchDrift: pitchDrift,
+            modern: tuneModern,
+            leadTracking: tuneLeadTracking,
+            tenorRange: tuneTenorRange
         )
         audio.setMonitorGain(drive: drive, pad: padOn, open: monitorOn || isRecording)
         let now = Date().timeIntervalSince1970
@@ -4563,6 +4598,29 @@ final class CoachStore {
         } else if monitorOn || isRecording {
             paintMeter(left: sample.peak, right: sample.peak, rms: sample.rms, hz: sample.hz, now: now)
         }
+    }
+
+    private func pushPitchTrail(raw: Double, corrected: Double) {
+        let idx = pitchTrailWrite % pitchTrailRaw.count
+        pitchTrailRaw[idx] = raw
+        pitchTrailCorr[idx] = corrected > 55 ? corrected : raw
+        pitchTrailWrite = (pitchTrailWrite + 1) % pitchTrailRaw.count
+    }
+
+    /// Chronological pitch samples for the AutoTune live waveform.
+    func pitchTrailSamples() -> (raw: [Double], corr: [Double]) {
+        let n = pitchTrailRaw.count
+        guard n > 0 else { return ([], []) }
+        var raw: [Double] = []
+        var corr: [Double] = []
+        raw.reserveCapacity(n)
+        corr.reserveCapacity(n)
+        for i in 0..<n {
+            let idx = (pitchTrailWrite + i) % n
+            raw.append(pitchTrailRaw[idx])
+            corr.append(pitchTrailCorr[idx])
+        }
+        return (raw, corr)
     }
 
     private var tuneTargetArmed: Bool {

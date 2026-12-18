@@ -1159,10 +1159,20 @@ enum PitchMath {
         }
     }
 
-    static func snap(_ hz: Double, root: String, scale: String) -> Double {
+    static func snap(
+        _ hz: Double,
+        root: String,
+        scale: String,
+        flexTune: Double = 0,
+        lockedKeys: Set<Int>? = nil
+    ) -> Double {
         guard hz > 55, hz < 1400 else { return hz }
         let rootIndex = CoachCatalog.roots.firstIndex(of: root) ?? 5
-        let allowed = Set(degrees(for: scale).map { (rootIndex + $0) % 12 })
+        var allowed = Set(degrees(for: scale).map { (rootIndex + $0) % 12 })
+        if let lockedKeys, lockedKeys.isEmpty == false {
+            allowed = allowed.intersection(lockedKeys)
+            if allowed.isEmpty { allowed = lockedKeys }
+        }
         let midi = 69.0 + 12.0 * log2(hz / 440.0)
         var best = midi
         var bestDistance = 99.0
@@ -1176,7 +1186,16 @@ enum PitchMath {
                 best = Double(note)
             }
         }
-        return 440.0 * pow(2, (best - 69) / 12)
+        let targetHz = 440.0 * pow(2, (best - 69) / 12)
+        // Flex-Tune keeps near-in-tune notes closer to the raw pitch.
+        let flex = min(1, max(0, flexTune / 100))
+        let deadZoneCents = 8 + flex * 42
+        let errCents = abs(1200 * log2(hz / max(55, targetHz)))
+        if errCents < deadZoneCents {
+            let blend = errCents / max(1, deadZoneCents)
+            return hz + (targetHz - hz) * blend * (1 - flex * 0.85)
+        }
+        return targetHz
     }
 
     static func noteName(_ hz: Double) -> String {
