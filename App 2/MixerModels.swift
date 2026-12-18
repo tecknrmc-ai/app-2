@@ -139,9 +139,20 @@ enum ConsoleBridge {
             meterR: mute ? 0 : peakNorm(meter.right),
             grLevel: min(1, max(0, Double(strip?.gainReductionDB ?? 0) / 24)),
             isMaster: isMaster,
-            lufs: -11.4 - (1 - faderNorm(fromDB: volumeDB)) * 8,
+            // Live loudness estimate from the real peak bus — never a canned fake value.
+            lufs: mute ? -70 : liveLUFS(meter: meter),
             channelType: typeLabel
         )
+    }
+
+    /// Rough integrated-loudness stand-in from live peak/RMS (dBFS → LUFS-ish).
+    static func liveLUFS(meter: MeterState) -> Double {
+        let peak = max(meter.left, meter.right, meter.holdL, meter.holdR)
+        let rms = meter.rms
+        let source = max(peak, rms)
+        if source <= -70 { return -70 }
+        // K-weighting-ish offset from peak/RMS bus reading.
+        return max(-70, min(0, source - 3.0))
     }
 
     static func apply(_ model: ChannelModel, store: CoachStore, trackID: String) {

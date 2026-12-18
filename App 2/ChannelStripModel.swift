@@ -282,27 +282,38 @@ enum ConsoleTheme {
     static let magenta = Color(consoleHex: 0xA855F7)
     static let indigo = Color(consoleHex: 0x6366F1)
 
-    /// SSL-style strip width (~20% wider than the prior mid size).
+    /// SSL-style strip width (−10% from the prior wide size).
     #if os(iOS)
-    static let channelWidth: CGFloat = 170
-    static let masterWidth: CGFloat = 170
-    static let sideChannelWidth: CGFloat = 120
+    static let channelWidth: CGFloat = 153
+    static let masterWidth: CGFloat = 153
+    static let sideChannelWidth: CGFloat = 108
     #else
-    static let channelWidth: CGFloat = 211
-    static let masterWidth: CGFloat = 211
+    static let channelWidth: CGFloat = 190
+    static let masterWidth: CGFloat = 190
     /// Studio home Channel chrome beside arrangement (narrower than mixer strips).
-    static let sideChannelWidth: CGFloat = 134
+    static let sideChannelWidth: CGFloat = 121
     #endif
-    static let stripSpacing: CGFloat = 5
+    static let stripSpacing: CGFloat = 4
+
+    /// Short columns (split / mini mixer) use the slim Volume+EQ+Comp layout.
+    static func stripMini(forHeight height: CGFloat) -> Bool {
+        #if os(iOS)
+        return height < 420
+        #else
+        return height < 380
+        #endif
+    }
 
     /// Dense modules only on short columns (phones / split mixer).
     static func stripCompact(forHeight height: CGFloat) -> Bool {
-        #if os(iOS)
-        return height < 620
-        #else
-        return height < 560
-        #endif
+        stripMini(forHeight: height)
     }
+}
+
+/// Full console vs clean mini (volume + EQ + compression only).
+enum ChannelStripMode: Equatable {
+    case full
+    case mini
 }
 
 extension Color {

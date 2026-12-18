@@ -219,10 +219,13 @@ struct SegmentedLEDMeter: View {
     var width: CGFloat = 5
 
     var body: some View {
-        VStack(spacing: 1.2) {
+        // Real levels only — idle (≤ floor) lights nothing, including the bottom segment.
+        let live = max(0, min(1, level))
+        let floor = 0.02
+        return VStack(spacing: 1.2) {
             ForEach((0..<segments).reversed(), id: \.self) { idx in
-                let ratio = Double(idx) / Double(max(1, segments - 1))
-                let lit = level >= ratio
+                let ratio = Double(idx + 1) / Double(max(1, segments))
+                let lit = live > floor && live >= ratio
                 let color: Color = {
                     if ratio > 0.88 { return ConsoleTheme.red }
                     if ratio > 0.70 { return ConsoleTheme.amber }

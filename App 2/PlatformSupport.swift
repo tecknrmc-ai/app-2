@@ -418,6 +418,7 @@ struct MacPlayKeys: NSViewRepresentable {
         func handle(_ event: NSEvent) -> NSEvent? {
             MainActor.assumeIsolated {
                 if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) { return event }
+                if Self.isTyping(event) { return event }
                 let characters = Self.musicalCharacter(event)
                 if characters.isEmpty == false {
                     let used: Bool
@@ -427,8 +428,11 @@ struct MacPlayKeys: NSViewRepresentable {
                         used = store.handleComputerKeyUp(characters)
                     }
                     if used { return nil }
+                    // Swallow unused pad/piano musical keys so macOS never NSBeeps.
+                    if store.padsFromNumberKeys || store.pianoComputerLive {
+                        return nil
+                    }
                 }
-                if Self.isTyping(event) { return event }
                 return event
             }
         }

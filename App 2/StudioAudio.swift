@@ -1563,8 +1563,19 @@ final class StudioAudio {
             if padBoosts.indices.contains(index) { padBoosts[index].globalGain = db }
         }
         node.pan = max(-1, min(1, pan))
-        node.scheduleBuffer(buffer(for: index, file: file, trimStart: trimStart, trimEnd: trimEnd), at: nil, options: .interrupts, completionHandler: nil)
+        // Live pad hits: real sample only — never synthetic kit clicks/beeps.
+        guard let buf = livePadBuffer(for: index, file: file, trimStart: trimStart, trimEnd: trimEnd) else { return }
+        node.scheduleBuffer(buf, at: nil, options: .interrupts, completionHandler: nil)
         if !node.isPlaying { node.play() }
+    }
+
+    /// One-shot file only. Missing samples stay silent (kit buffers are for offline mixdown).
+    private func livePadBuffer(for slot: Int, file: URL?, trimStart: Double, trimEnd: Double) -> AVAudioPCMBuffer? {
+        guard let file, let loaded = loadPadFile(file) else { return nil }
+        let lo = min(0.98, max(0, trimStart))
+        let hi = min(1, max(lo + 0.02, trimEnd))
+        if lo <= 0.0001, hi >= 0.999 { return loaded }
+        return trimmedBuffer(loaded, start: lo, end: hi)
     }
 
     /// Plays one pad sample across the piano. MIDI 60 is the sample's original pitch.

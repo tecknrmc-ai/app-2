@@ -1088,6 +1088,8 @@ struct BeatPadView: View {
     private func channelStrip(_ slot: Int) -> some View {
         let lane = store.padChannels[slot]
         let tint = Color(hex: colors[slot])
+        let trackID = "trk-pad-\(slot)"
+        let ssl = store.tracks.first { $0.id == trackID }?.ssl ?? SSLChannel()
         // 12 Hz is enough for pad meters and keeps macOS from thrashing the main thread.
         return TimelineView(.animation(minimumInterval: 1.0 / 12.0)) { context in
             let level = store.padHitLevel(slot: slot, at: context.date)
@@ -1101,6 +1103,23 @@ struct BeatPadView: View {
                 meter: meter,
                 muted: lane.mute,
                 pan: lane.pan * 64,
+                eqPoints: [ssl.lf, ssl.lmf, ssl.hmf, ssl.hf, (ssl.lf + ssl.hf) * 0.5],
+                threshold: ssl.threshold,
+                onEQ: { points in
+                    store.updateSSL(trackID) { next in
+                        if points.count > 0 { next.lf = points[0] }
+                        if points.count > 1 { next.lmf = points[1] }
+                        if points.count > 2 { next.hmf = points[2] }
+                        if points.count > 3 { next.hf = points[3] }
+                        next.eqIn = true
+                    }
+                },
+                onThreshold: { value in
+                    store.updateSSL(trackID) { next in
+                        next.threshold = value
+                        next.dynIn = true
+                    }
+                },
                 onClose: { showChannel = false },
                 onMute: { store.togglePadMute(slot) },
                 onDb: { store.setPadDecibels(slot, $0) },
@@ -2288,6 +2307,7 @@ struct PortraitPianoPage: View {
 
     private var pianoStrip: some View {
         let track = store.tracks.first { $0.id == "trk-piano" }
+        let ssl = track?.ssl ?? SSLChannel()
         return CompactSideStrip(
             title: "PIANO",
             name: track?.name ?? store.pianoPatch,
@@ -2296,6 +2316,23 @@ struct PortraitPianoPage: View {
             meter: store.stripMeters["trk-piano"] ?? MeterState(),
             muted: track?.mute == true,
             pan: track?.pan ?? 0,
+            eqPoints: [ssl.lf, ssl.lmf, ssl.hmf, ssl.hf, (ssl.lf + ssl.hf) * 0.5],
+            threshold: ssl.threshold,
+            onEQ: { points in
+                store.updateSSL("trk-piano") { next in
+                    if points.count > 0 { next.lf = points[0] }
+                    if points.count > 1 { next.lmf = points[1] }
+                    if points.count > 2 { next.hmf = points[2] }
+                    if points.count > 3 { next.hf = points[3] }
+                    next.eqIn = true
+                }
+            },
+            onThreshold: { value in
+                store.updateSSL("trk-piano") { next in
+                    next.threshold = value
+                    next.dynIn = true
+                }
+            },
             onClose: { showChannel = false },
             onMute: { store.toggleArrangementMute("trk-piano") },
             onDb: { store.setTrackDecibels("trk-piano", $0) },
@@ -3085,6 +3122,7 @@ struct PianoPage: View {
 
     private var widePianoStrip: some View {
         let track = store.tracks.first { $0.id == "trk-piano" }
+        let ssl = track?.ssl ?? SSLChannel()
         return CompactSideStrip(
             title: "PIANO",
             name: track?.name ?? store.pianoPatch,
@@ -3093,6 +3131,23 @@ struct PianoPage: View {
             meter: store.stripMeters["trk-piano"] ?? MeterState(),
             muted: track?.mute == true,
             pan: track?.pan ?? 0,
+            eqPoints: [ssl.lf, ssl.lmf, ssl.hmf, ssl.hf, (ssl.lf + ssl.hf) * 0.5],
+            threshold: ssl.threshold,
+            onEQ: { points in
+                store.updateSSL("trk-piano") { next in
+                    if points.count > 0 { next.lf = points[0] }
+                    if points.count > 1 { next.lmf = points[1] }
+                    if points.count > 2 { next.hmf = points[2] }
+                    if points.count > 3 { next.hf = points[3] }
+                    next.eqIn = true
+                }
+            },
+            onThreshold: { value in
+                store.updateSSL("trk-piano") { next in
+                    next.threshold = value
+                    next.dynIn = true
+                }
+            },
             onClose: { showChannel = false },
             onMute: { store.toggleArrangementMute("trk-piano") },
             onDb: { store.setTrackDecibels("trk-piano", $0) },
@@ -4446,6 +4501,11 @@ struct CompactSideStrip: View {
     var meter: MeterState
     var muted: Bool
     var pan: Double = 0
+    /// Mini channel: volume + EQ + compression only.
+    var eqPoints: [Double] = [0.5, 0.5, 0.5, 0.5, 0.5]
+    var threshold: Double = 0.45
+    var onEQ: (([Double]) -> Void)? = nil
+    var onThreshold: ((Double) -> Void)? = nil
     var onClose: () -> Void
     var onMute: () -> Void
     var onDb: (Double) -> Void
@@ -4453,9 +4513,11 @@ struct CompactSideStrip: View {
 
     var body: some View {
         GeometryReader { geo in
-            let panSpace: CGFloat = onPan == nil ? 0 : 78
-            let travel = max(88, geo.size.height - 118 - panSpace)
-            VStack(spacing: 8) {
+            let topModules: CGFloat = 168
+            let muteH: CGFloat = 28
+            let panSpace: CGFloat = onPan == nil ? 0 : 56
+            let travel = max(64, geo.size.height - topModules - muteH - panSpace - 28)
+            VStack(spacing: 6) {
                 HStack(spacing: 4) {
                     Text(title)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -4469,13 +4531,43 @@ struct CompactSideStrip: View {
                             .background(Color.white.opacity(0.08), in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .coachButtonLayer(2_000)
                 }
                 Text(name)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                MiniEQGraph(
+                    points: Binding(
+                        get: { eqPoints },
+                        set: { onEQ?($0) }
+                    ),
+                    accent: tint,
+                    height: 44
+                )
+                .frame(height: 48)
+                .coachFaderLayer()
+
+                HStack(spacing: 6) {
+                    DynamicsGraph(
+                        threshold: Binding(
+                            get: { threshold },
+                            set: { onThreshold?($0) }
+                        ),
+                        accent: tint
+                    )
+                    .frame(height: 40)
+                    Text("COMP")
+                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .coachFaderLayer()
+
                 StudioFader(db: db, color: tint, meter: meter, travelOverride: travel, onChange: onDb)
                     .frame(maxWidth: .infinity)
+                    .coachFaderLayer()
+
                 Button(muted ? "MUTED" : "MUTE", action: onMute)
                     .font(.system(size: 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(muted ? .black : .white.opacity(0.7))
@@ -4483,8 +4575,10 @@ struct CompactSideStrip: View {
                     .padding(.vertical, 6)
                     .background(muted ? tint : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                     .buttonStyle(.plain)
+                    .coachButtonLayer(2_000)
                 if let onPan {
                     PanKnob(pan: pan, color: tint, onChange: onPan)
+                        .coachFaderLayer()
                 }
             }
             .padding(10)

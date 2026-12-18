@@ -25,8 +25,14 @@ struct LiveHDMixerRack: View {
         GeometryReader { geo in
             let headerH: CGFloat = 26
             // Fit the available column — never force taller-than-screen strips.
-            let columnH = max(240, geo.size.height - headerH - 8)
-            let dense = ConsoleTheme.stripCompact(forHeight: columnH)
+            let columnH = max(200, geo.size.height - headerH - 8)
+            let mini = ConsoleTheme.stripMini(forHeight: columnH)
+            let mode: ChannelStripMode = mini ? .mini : .full
+            // Pad full mixer ~25% fader; studio full mixer ~20%; mini keeps a short fader.
+            let faderRatio: CGFloat = {
+                if mini { return 0.28 }
+                return scope == .padGroup ? 0.25 : 0.20
+            }()
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(scope == .padGroup ? "RMPAD PADS" : "MIXER")
@@ -63,7 +69,8 @@ struct LiveHDMixerRack: View {
                                     trackID: id,
                                     phase: phase,
                                     columnHeight: columnH,
-                                    compact: dense
+                                    mode: mode,
+                                    faderRatio: faderRatio
                                 )
                                 .frame(height: columnH, alignment: .top)
                             }
@@ -126,11 +133,14 @@ struct LiveHDSideStrip: View {
     var columnHeight: CGFloat
 
     var body: some View {
+        // Studio side strip: full modules, fader ~20% so EQ/dyn stay visible.
         LiveHDStripHost(
             trackID: trackID,
             phase: 0,
             columnHeight: columnHeight,
-            compact: true
+            mode: .full,
+            faderRatio: 0.20,
+            forceSideWidth: true
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
@@ -141,7 +151,9 @@ struct LiveHDStripHost: View {
     let trackID: String
     var phase: Double
     var columnHeight: CGFloat
-    var compact: Bool = false
+    var mode: ChannelStripMode = .full
+    var faderRatio: CGFloat = 0.25
+    var forceSideWidth: Bool = false
     @Environment(CoachStore.self) private var store
     @State private var draft: ChannelModel = ChannelModel(
         id: "pending",
@@ -158,7 +170,7 @@ struct LiveHDStripHost: View {
     @State private var lastWrite = Date.distantPast
 
     private var stripWidth: CGFloat {
-        if compact { return ConsoleTheme.sideChannelWidth }
+        if forceSideWidth || mode == .mini { return ConsoleTheme.sideChannelWidth }
         return (trackID == "trk-master" || draft.isMaster) ? ConsoleTheme.masterWidth : ConsoleTheme.channelWidth
     }
 
@@ -182,13 +194,20 @@ struct LiveHDStripHost: View {
     var body: some View {
         Group {
             if trackID == "trk-master" || draft.isMaster {
-                MasterStripView(master: binding, phase: phase, stripWidth: stripWidth, compact: compact)
+                MasterStripView(
+                    master: binding,
+                    phase: phase,
+                    stripWidth: stripWidth,
+                    mode: mode,
+                    faderRatio: faderRatio
+                )
             } else {
                 ChannelStripView(
                     channel: binding,
-                    showsIOMenu: true,
+                    showsIOMenu: mode == .full,
                     stripWidth: stripWidth,
-                    compact: compact,
+                    mode: mode,
+                    faderRatio: faderRatio,
                     onSelect: { store.pickTrack(trackID) }
                 )
                 .overlay(

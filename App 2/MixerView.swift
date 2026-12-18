@@ -29,23 +29,19 @@ struct MixerConsoleView: View {
         .background(ConsoleTheme.bg)
         .preferredColorScheme(.dark)
         .onReceive(timer) { _ in
-            guard isPlaying else { return }
-            phase += 0.14
-            var maxL = 0.0
-            var maxR = 0.0
-            for i in channels.indices {
-                let target = Double.random(in: 0.30...0.92) * channels[i].fader
-                channels[i].meterL = (channels[i].meterL * 0.55) + (target * 0.45)
-                channels[i].meterR = (channels[i].meterR * 0.55) + (Double.random(in: 0.28...0.90) * channels[i].fader * 0.45)
-                channels[i].grLevel = Double.random(in: 0.15...0.72)
-                if channels[i].mute == false {
-                    maxL = max(maxL, channels[i].meterL)
-                    maxR = max(maxR, channels[i].meterR)
+            // Preview console only — idle meters stay dark (no fake/random paint).
+            guard isPlaying else {
+                for i in channels.indices {
+                    channels[i].meterL = 0
+                    channels[i].meterR = 0
+                    channels[i].grLevel = 0
                 }
+                master.meterL = 0
+                master.meterR = 0
+                master.lufs = -70
+                return
             }
-            master.meterL = min(1.0, maxL * master.fader * 1.15)
-            master.meterR = min(1.0, maxR * master.fader * 1.15)
-            master.lufs = -8 - (1 - master.meterL) * 12
+            phase += 0.14
         }
     }
 }
