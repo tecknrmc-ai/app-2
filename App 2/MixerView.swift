@@ -240,8 +240,21 @@ struct LiveHDMixerRack: View {
     }
 }
 
+/// Single selected-track HD strip for the arrangement Channel side panel.
+struct LiveHDSideStrip: View {
+    let trackID: String
+    var columnHeight: CGFloat
+    @Environment(CoachStore.self) private var store
+
+    var body: some View {
+        LiveHDStripHost(trackID: trackID, phase: 0, columnHeight: columnHeight)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .clipped()
+    }
+}
+
 /// One live strip: snapshot ↔ ChannelModel binding, write-through on edit, meters from store.
-private struct LiveHDStripHost: View {
+struct LiveHDStripHost: View {
     let trackID: String
     var phase: Double
     var columnHeight: CGFloat

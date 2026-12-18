@@ -742,28 +742,14 @@ struct StudioDeck: View {
             let id = store.sync.selectedTrackID
             let track = store.tracks.first { $0.id == id } ?? store.studioArrangementTracks.first
             let stripID = track?.id ?? id
-            ChannelStripColumnView(
-                state: arrangementStripState(stripID),
-                compact: false,
-                mixerPage: true,
-                stripWidth: 196,
-                stripHeight: geo.size.height,
-                selectionID: store.sync.selectedTrackID,
-                tone: StripTone(track: store.tracks.first { $0.id == stripID }),
-                ssl: store.tracks.first { $0.id == stripID }?.ssl ?? SSLChannel()
-            )
-            .equatable()
-            .frame(width: 196, height: geo.size.height, alignment: .top)
-            .background(SSLMetal.frame)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
-            )
+            // Same HD hardware-glass strip as the Mixer page (fixed width, live store bindings).
+            LiveHDSideStrip(trackID: stripID, columnHeight: geo.size.height)
+                .frame(width: ConsoleTheme.channelWidth + 8, height: geo.size.height, alignment: .top)
         }
-        .frame(width: 208)
+        .frame(width: ConsoleTheme.channelWidth + 16)
         .frame(maxHeight: .infinity)
-        .padding(.leading, 8)
+        .padding(.leading, 6)
+        .background(ConsoleTheme.bg)
     }
 
     private func arrangementStripState(_ id: String) -> ChannelStripState {
