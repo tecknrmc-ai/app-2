@@ -49,6 +49,9 @@ struct App_2App: App {
         toolScene("Tune", id: "tune", width: 460, height: 560, minWidth: 420, minHeight: 480) {
             TuneDetachedWindow()
         }
+        toolScene("AutoTune", id: "autotune-full", width: 1280, height: 820, minWidth: 980, minHeight: 640) {
+            AutoTuneFullWindow()
+        }
         toolScene("FX", id: "fx", width: 480, height: 620, minWidth: 420, minHeight: 480) {
             FXDetachedWindow()
         }
@@ -110,12 +113,17 @@ private struct StudioWindowMenu: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Divider()
+            Button("Open AutoTune") { openWindow(id: "autotune-full") }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Open AutoTune Full Window") { openWindow(id: "autotune-full") }
+            Divider()
             Menu("Window") {
                 Button("New RMPad Window") { openWindow(id: "rmpad") }
                 Button("New Piano Window") { openWindow(id: "piano") }
                 Button("New Mixer Window") { openWindow(id: "mixer") }
                 Button("New Notes Window") { openWindow(id: "notes") }
                 Button("New Tune Window") { openWindow(id: "tune") }
+                Button("New AutoTune Full Window") { openWindow(id: "autotune-full") }
                 Button("New FX Window") { openWindow(id: "fx") }
                 Divider()
                 Button("Full Screen") { StudioFullScreen.toggleFrontWindow() }
@@ -335,6 +343,57 @@ struct TuneDetachedWindow: View {
             }
             Slider(value: value, in: range)
                 .tint(Color(red: 242/255, green: 162/255, blue: 44/255))
+        }
+    }
+}
+
+/// Full-window AutoTune (File menu) — same RMC136C page as the studio Tune tab.
+struct AutoTuneFullWindow: View {
+    @Environment(CoachStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("RMC136C AutoTune")
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.coachAmber)
+                Spacer(minLength: 0)
+                Button {
+                    store.subview = .auv3
+                    store.sessionOpen = true
+                } label: {
+                    Text("Open in Studio")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.9))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.coachAmber, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Color(red: 0.06, green: 0.07, blue: 0.09))
+
+            RMC136CAutoTuneView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        .onAppear {
+            store.tuneOn = true
+            if let vocal = store.tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" }) {
+                store.applyTune(to: vocal.id)
+            }
         }
     }
 }

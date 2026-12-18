@@ -283,29 +283,12 @@ struct PhoneShell: View {
 
 struct LaunchFlow: View {
     @Environment(CoachStore.self) private var store
-    @State private var phase = LaunchIntro.played ? 3 : 0
 
     var body: some View {
-        Group {
-            if phase == 0 {
-                StartupFilm(resource: "gemini_generated_video_b0ebd90e", ext: "MP4") { advance() }
-            } else if phase == 1 {
-                StartupFilm(resource: "RMC136_Start up_1", ext: "mov") { advance() }
-            } else if phase == 2 {
-                StartupFilm(resource: "PAd_2", ext: "MP4") { advance() }
-            } else {
-                launchMenu
-            }
-        }
-    }
-
-    private func advance() {
-        phase += 1
-        if phase >= 3 { LaunchIntro.played = true }
-    }
-
-    private var launchMenu: some View {
+        // Skip intro film phases — they often render a blank black frame when assets
+        // are missing or stalling. Go straight to the start menu.
         StartupMenuView()
+            .onAppear { LaunchIntro.played = true }
     }
 }
 

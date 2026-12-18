@@ -15,19 +15,10 @@ private enum RMCATTheme {
     static let textMuted     = Color(white: 0.56)
 }
 
-// MARK: - Main Screen (flush under / as top chrome — zero gap)
+/// Full RMC136C AutoTune page — matches hardware photo; live pitch trails; vocal-wired.
 struct RMC136CAutoTuneView: View {
     @Environment(CoachStore.self) private var store
     @State private var showPageMenu = false
-    @State private var flexTune: Double = 35
-    @State private var humanizeLeft: Double = 20
-    @State private var isModernMode = true
-    @State private var isLeadTracking = true
-    @State private var isTenorRange = true
-    @State private var vibrato: Double = 15
-    @State private var pitchDrift: Double = 8
-    @State private var speedResponse: Double = 78
-    @State private var lockedKeys: Set<Int> = [1, 3, 4, 6, 8, 9, 11]
 
     private var engineMode: String {
         store.pitchMode == .auv3 ? "AUv3" : "Scale DSP"
@@ -38,12 +29,12 @@ struct RMC136CAutoTuneView: View {
             return "440.2 Hz  |  \(store.tuneKey)3  |  DIFF: +3 cents"
         }
         let note = PitchMath.noteName(store.meter.hz)
-        let target = PitchMath.corrected(
-            hz: store.meter.hz,
+        let target = PitchMath.snap(
+            store.meter.hz,
             root: store.tuneKey,
             scale: store.tuneScale,
-            retuneMs: store.retuneMs,
-            formant: store.formant
+            flexTune: store.flexTune,
+            lockedKeys: store.tuneLockedKeys.isEmpty ? nil : store.tuneLockedKeys
         )
         let cents: Int
         if target > 55 {
@@ -54,44 +45,42 @@ struct RMC136CAutoTuneView: View {
         return String(format: "%.1f Hz  |  %@  |  DIFF: %+d cents", store.meter.hz, note, cents)
     }
 
+    private var activeVocal: DawTrack? {
+        store.tracks.first(where: { $0.id == store.selectedTrackId && $0.kind == .vocal })
+            ?? store.tracks.first(where: { $0.kind == .vocal && $0.tuned })
+            ?? store.tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" })
+    }
+
     var body: some View {
         @Bindable var store = store
         ZStack(alignment: .topLeading) {
             RMCATTheme.obsidianBg.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                RMCATTopTransportBar(showPageMenu: $showPageMenu)
-                    .frame(height: 56)
-                    .coachChromeLayer()
+            GeometryReader { geo in
+                let phone = geo.size.width < 700
+                VStack(spacing: 0) {
+                    RMCATTopTransportBar(showPageMenu: $showPageMenu, compact: phone)
+                        .frame(height: phone ? 48 : 56)
+                        .coachChromeLayer()
 
-                Rectangle()
-                    .fill(RMCATTheme.panelBorder.opacity(0.8))
-                    .frame(height: 1)
+                    Rectangle()
+                        .fill(RMCATTheme.panelBorder.opacity(0.8))
+                        .frame(height: 1)
 
-                GeometryReader { geo in
-                    let narrow = geo.size.width < 780
-                    let leftW = narrow ? max(160, geo.size.width * 0.28) : 245
-                    let rightW = narrow ? max(150, geo.size.width * 0.26) : 225
-                    HStack(spacing: 0) {
-                        leftKeyStrengthModule
-                            .frame(width: leftW)
-                        verticalSeam
-                        centerPitchGraphModule
-                            .frame(maxWidth: .infinity)
-                        verticalSeam
-                        rightEngineModule
-                            .frame(width: rightW)
+                    if phone {
+                        phoneBody(width: geo.size.width)
+                    } else {
+                        desktopBody(width: geo.size.width, height: max(0, geo.size.height - (phone ? 48 : 56) - 118))
                     }
-                    .frame(width: geo.size.width, height: geo.size.height)
+
+                    Rectangle()
+                        .fill(RMCATTheme.panelBorder.opacity(0.8))
+                        .frame(height: 1)
+
+                    bottomRackSection(compact: phone)
+                        .frame(height: phone ? 128 : 112)
                 }
-                .frame(maxHeight: .infinity)
-
-                Rectangle()
-                    .fill(RMCATTheme.panelBorder.opacity(0.8))
-                    .frame(height: 1)
-
-                bottomRackSection
-                    .frame(height: 112)
+                .frame(width: geo.size.width, height: geo.size.height)
             }
 
             if showPageMenu {
@@ -108,12 +97,55 @@ struct RMC136CAutoTuneView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            store.tuneOn = true
-            if store.tracks.contains(where: { $0.kind == .vocal && $0.id == store.selectedTrackId }) {
-                store.applyTune(to: store.selectedTrackId)
+        .onAppear { armVocalTune() }
+    }
+
+    private func armVocalTune() {
+        store.tuneOn = true
+        if let vocal = activeVocal {
+            store.applyTune(to: vocal.id)
+            if store.selectedTrackId != vocal.id {
+                store.selectedTrackId = vocal.id
             }
+        } else if let anyVocal = store.tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" }) {
+            store.applyTune(to: anyVocal.id)
+            store.selectedTrackId = anyVocal.id
         }
+    }
+
+    private func desktopBody(width: CGFloat, height: CGFloat) -> some View {
+        let leftW = width < 900 ? max(170, width * 0.27) : 245
+        let rightW = width < 900 ? max(160, width * 0.25) : 225
+        return HStack(spacing: 0) {
+            leftKeyStrengthModule(compact: false)
+                .frame(width: leftW)
+            verticalSeam
+            centerPitchGraphModule(compact: false)
+                .frame(maxWidth: .infinity)
+            verticalSeam
+            rightEngineModule(compact: false)
+                .frame(width: rightW)
+        }
+        .frame(width: width, height: max(220, height))
+    }
+
+    private func phoneBody(width: CGFloat) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 10) {
+                leftKeyStrengthModule(compact: true)
+                    .frame(maxWidth: .infinity)
+                centerPitchGraphModule(compact: true)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 280)
+                rightEngineModule(compact: true)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .frame(width: width)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(RMCATTheme.obsidianBg)
     }
 
     private var verticalSeam: some View {
@@ -122,9 +154,9 @@ struct RMC136CAutoTuneView: View {
             .frame(width: 1)
     }
 
-    private var leftKeyStrengthModule: some View {
+    private func leftKeyStrengthModule(compact: Bool) -> some View {
         @Bindable var store = store
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: compact ? 10 : 12) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("KEY:")
@@ -137,8 +169,10 @@ struct RMC136CAutoTuneView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(store.tuneKey)
-                                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                                .font(.system(size: compact ? 24 : 28, weight: .heavy, design: .rounded))
                                 .foregroundColor(RMCATTheme.electricBlue)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(RMCATTheme.electricBlue.opacity(0.8))
@@ -149,20 +183,26 @@ struct RMC136CAutoTuneView: View {
                     Text("SCALE:")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(RMCATTheme.textMuted)
-                    Text(store.tuneScale.uppercased())
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(RMCATTheme.electricBlue)
+                    Menu {
+                        ForEach(CoachCatalog.scales, id: \.self) { s in
+                            Button(s) { store.tuneScale = s }
+                        }
+                    } label: {
+                        Text(store.tuneScale.uppercased())
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RMCATTheme.electricBlue)
+                    }
+                    .coachButtonLayer(2_000)
 
                     Text("NOTE:")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(RMCATTheme.textMuted)
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(store.meter.hz > 55 ? PitchMath.noteName(store.meter.hz) : store.tuneKey)
-                            .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        Text(store.meter.hz > 55 ? PitchMath.noteName(store.meter.hz) : "\(store.tuneKey) Minor")
+                            .font(.system(size: compact ? 20 : 22, weight: .heavy, design: .rounded))
                             .foregroundColor(RMCATTheme.laserRed)
-                        Text(store.tuneScale)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(RMCATTheme.laserRed.opacity(0.85))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -172,12 +212,12 @@ struct RMC136CAutoTuneView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(RMCATTheme.textMuted)
                     RMCATStrengthHeroKnob(value: $store.tuneStrength)
-                        .frame(width: 108, height: 108)
+                        .frame(width: compact ? 96 : 108, height: compact ? 96 : 108)
                         .coachFaderLayer()
                 }
             }
 
-            Spacer(minLength: 4)
+            if !compact { Spacer(minLength: 4) }
 
             HStack(spacing: 8) {
                 RMCATHardwareKnob(
@@ -186,23 +226,23 @@ struct RMC136CAutoTuneView: View {
                     range: 0...400,
                     ringColor: RMCATTheme.laserRed,
                     valueText: "\(store.retuneMs) ms",
-                    size: 52
+                    size: compact ? 48 : 52
                 )
                 RMCATHardwareKnob(
                     title: "FLEX-TUNE",
-                    value: $flexTune,
+                    value: $store.flexTune,
                     range: 0...100,
                     ringColor: RMCATTheme.metallicGold,
-                    valueText: "\(Int(flexTune))%",
-                    size: 52
+                    valueText: "\(Int(store.flexTune))%",
+                    size: compact ? 48 : 52
                 )
                 RMCATHardwareKnob(
                     title: "HUMANIZE",
-                    value: $humanizeLeft,
+                    value: $store.humanize,
                     range: 0...100,
                     ringColor: RMCATTheme.electricBlue,
-                    valueText: "\(Int(humanizeLeft))%",
-                    size: 52
+                    valueText: "\(Int(store.humanize))%",
+                    size: compact ? 48 : 52
                 )
             }
             .coachFaderLayer()
@@ -220,8 +260,8 @@ struct RMC136CAutoTuneView: View {
                     } label: {
                         Text(pill)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(engineMode == pill || (pill == "Swift" && false) ? .white : .white.opacity(0.8))
-                            .padding(.horizontal, 12)
+                            .foregroundColor(engineMode == pill ? .white : .white.opacity(0.8))
+                            .padding(.horizontal, compact ? 10 : 12)
                             .padding(.vertical, 6)
                             .background(
                                 Capsule()
@@ -237,7 +277,7 @@ struct RMC136CAutoTuneView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(compact ? 12 : 14)
         .background(
             LinearGradient(
                 colors: [RMCATTheme.panelSurface, RMCATTheme.chassisDark],
@@ -245,9 +285,10 @@ struct RMC136CAutoTuneView: View {
                 endPoint: .bottomTrailing
             )
         )
+        .clipShape(RoundedRectangle(cornerRadius: compact ? 10 : 0))
     }
 
-    private var centerPitchGraphModule: some View {
+    private func centerPitchGraphModule(compact: Bool) -> some View {
         VStack(spacing: 8) {
             VStack(spacing: 0) {
                 HStack {
@@ -263,19 +304,23 @@ struct RMC136CAutoTuneView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     Text(pitchReadout)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: compact ? 10 : 10.5, weight: .semibold, design: .monospaced))
                         .foregroundColor(RMCATTheme.emeraldGreen)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .minimumScaleFactor(0.55)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.black.opacity(0.35))
 
-                RMCATPitchOscilloscopeCanvas(isPlaying: store.playingBeatId != nil || store.isRecording)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                RMCATPitchOscilloscopeCanvas(
+                    root: store.tuneKey,
+                    isLive: store.monitorOn || store.isRecording || store.playingBeatId != nil,
+                    samples: store.pitchTrailSamples()
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(RMCATTheme.innerRecess)
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -284,31 +329,38 @@ struct RMC136CAutoTuneView: View {
                     .stroke(RMCATTheme.panelBorder, lineWidth: 1.2)
             )
 
-            RMCATPianoScaleLockStrip(lockedKeys: $lockedKeys)
-                .frame(height: 54)
-                .coachButtonLayer(2_000)
+            RMCATPianoScaleLockStrip(lockedKeys: Binding(
+                get: { store.tuneLockedKeys },
+                set: { store.tuneLockedKeys = $0 }
+            ))
+            .frame(height: compact ? 48 : 54)
+            .coachButtonLayer(2_000)
         }
-        .padding(12)
+        .padding(compact ? 10 : 12)
         .background(RMCATTheme.chassisDark)
+        .clipShape(RoundedRectangle(cornerRadius: compact ? 10 : 0))
     }
 
-    private var rightEngineModule: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func rightEngineModule(compact: Bool) -> some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: compact ? 8 : 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("ENGINE:")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundColor(RMCATTheme.textMuted)
                 Text("RMC136C AutoTune")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: compact ? 13 : 14, weight: .bold))
                     .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
 
             Divider().background(RMCATTheme.panelBorder)
 
             VStack(spacing: 8) {
-                RMCATHardwareToggleRow(label: "MODE:", leftText: "Classic", rightText: "Modern", isOn: $isModernMode)
-                RMCATHardwareToggleRow(label: "TRACKING:", leftText: "Vocal", rightText: "Lead", isOn: $isLeadTracking)
-                RMCATHardwareToggleRow(label: "RANGE:", leftText: "Alto", rightText: "Tenor", isOn: $isTenorRange)
+                RMCATHardwareToggleRow(label: "MODE:", leftText: "Classic", rightText: "Modern", isOn: $store.tuneModern)
+                RMCATHardwareToggleRow(label: "TRACKING:", leftText: "Vocal", rightText: "Lead", isOn: $store.tuneLeadTracking)
+                RMCATHardwareToggleRow(label: "RANGE:", leftText: "Alto", rightText: "Tenor", isOn: $store.tuneTenorRange)
 
                 HStack(spacing: 6) {
                     Text("DETECTION:")
@@ -321,7 +373,9 @@ struct RMC136CAutoTuneView: View {
                     Text("Ultra-Low Latency")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.white)
-                    Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
                 }
             }
             .coachButtonLayer(2_000)
@@ -335,35 +389,35 @@ struct RMC136CAutoTuneView: View {
                     range: -12...12,
                     ringColor: RMCATTheme.electricBlue,
                     valueText: "\(store.formant) st",
-                    size: 40
+                    size: compact ? 44 : 40
                 )
                 RMCATHardwareKnob(
                     title: "VIBRATO",
-                    value: $vibrato,
+                    value: $store.vibrato,
                     range: 0...100,
                     ringColor: RMCATTheme.electricBlue,
-                    valueText: "\(Int(vibrato))%",
-                    size: 40
+                    valueText: "\(Int(store.vibrato))%",
+                    size: compact ? 44 : 40
                 )
                 RMCATHardwareKnob(
                     title: "PITCH DRIFT",
-                    value: $pitchDrift,
+                    value: $store.pitchDrift,
                     range: 0...100,
                     ringColor: RMCATTheme.electricBlue,
-                    valueText: "\(Int(pitchDrift))%",
-                    size: 40
+                    valueText: "\(Int(store.pitchDrift))%",
+                    size: compact ? 44 : 40
                 )
             }
             .coachFaderLayer()
 
-            RMCATMiniSpectrumView()
+            RMCATMiniSpectrumView(samples: store.pitchTrailSamples().corr)
                 .frame(height: 36)
                 .background(RMCATTheme.innerRecess)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
-            Spacer(minLength: 0)
+            if !compact { Spacer(minLength: 0) }
         }
-        .padding(12)
+        .padding(compact ? 10 : 12)
         .background(
             LinearGradient(
                 colors: [RMCATTheme.panelSurface, RMCATTheme.chassisDark],
@@ -371,130 +425,172 @@ struct RMC136CAutoTuneView: View {
                 endPoint: .bottomLeading
             )
         )
+        .clipShape(RoundedRectangle(cornerRadius: compact ? 10 : 0))
     }
 
-    private var bottomRackSection: some View {
+    private func bottomRackSection(compact: Bool) -> some View {
         @Bindable var store = store
-        let vocal = store.tracks.first(where: { $0.id == store.selectedTrackId && $0.kind == .vocal })
-            ?? store.tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" })
-        return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("VOICE:")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(RMCATTheme.textMuted)
+        let vocal = activeVocal
+        return Group {
+            if compact {
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        voiceChip(vocal)
+                        keyScaleMenus
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(vocal?.name.uppercased() ?? "LEAD")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(.white)
-                    Text("Vocal")
-                        .font(.system(size: 10))
-                        .foregroundColor(RMCATTheme.textMuted)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            bottomKnobs
+                        }
+                        .padding(.horizontal, 10)
+                    }
+
+                    cypherBar
+                        .padding(.horizontal, 10)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
-
-                HStack(spacing: 10) {
-                    Menu {
-                        ForEach(CoachCatalog.roots, id: \.self) { k in
-                            Button(k) { store.tuneKey = k }
-                        }
-                    } label: {
-                        Text("\(store.tuneKey) ⌄")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(RMCATTheme.electricBlue)
+                .padding(.vertical, 6)
+            } else {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("VOICE:")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(RMCATTheme.textMuted)
+                        voiceChip(vocal)
+                        keyScaleMenus
                     }
-                    .coachButtonLayer(2_000)
+                    .padding(.horizontal, 14)
+                    .frame(width: 245, alignment: .leading)
 
-                    Menu {
-                        ForEach(CoachCatalog.scales, id: \.self) { s in
-                            Button(s) { store.tuneScale = s }
+                    verticalSeam
+
+                    VStack(spacing: 6) {
+                        HStack(spacing: 18) {
+                            bottomKnobs
                         }
-                    } label: {
-                        Text("\(store.tuneScale) ⌄")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(RMCATTheme.electricBlue)
+                        .padding(.top, 4)
+                        .coachFaderLayer()
+
+                        cypherBar
                     }
-                    .coachButtonLayer(2_000)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(width: 245, alignment: .leading)
-
-            verticalSeam
-
-            VStack(spacing: 6) {
-                HStack(spacing: 18) {
-                    RMCATCompactBottomKnob(
-                        title: "RETUNE",
-                        value: Binding(get: { Double(store.retuneMs) }, set: { store.retuneMs = Int($0.rounded()) }),
-                        range: 0...400,
-                        ringColor: RMCATTheme.laserRed,
-                        valueText: "\(store.retuneMs) ms"
-                    )
-                    RMCATCompactBottomKnob(
-                        title: "FORMANT",
-                        value: Binding(get: { Double(store.formant) }, set: { store.formant = Int($0.rounded()) }),
-                        range: -12...12,
-                        ringColor: RMCATTheme.electricBlue,
-                        valueText: "\(store.formant) st"
-                    )
-                    RMCATCompactBottomKnob(
-                        title: "HUMANIZE",
-                        value: $humanizeLeft,
-                        range: 0...100,
-                        ringColor: RMCATTheme.electricBlue,
-                        valueText: "\(Int(humanizeLeft))%"
-                    )
-                    RMCATCompactBottomKnob(
-                        title: "PLATE REVERB",
-                        value: $store.reverb,
-                        range: 0...100,
-                        ringColor: RMCATTheme.neonPurple,
-                        valueText: "\(Int(store.reverb))%"
-                    )
-                    RMCATCompactBottomKnob(
-                        title: "SPEED/RESPONSE",
-                        value: $speedResponse,
-                        range: 0...100,
-                        ringColor: RMCATTheme.metallicGold,
-                        valueText: speedResponse > 60 ? "Fast" : "Smooth"
-                    )
-                }
-                .padding(.top, 4)
-                .coachFaderLayer()
-
-                HStack {
-                    Text(CoachCatalog.cypher[store.cypherIndex % CoachCatalog.cypher.count])
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.9))
-                        .lineLimit(1)
-                    Spacer()
-                    Button {
-                        store.cypherIndex = (store.cypherIndex + 1) % CoachCatalog.cypher.count
-                    } label: {
-                        Text("Next")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(RMCATTheme.panelSurface))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .coachButtonLayer(2_000)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(RMCATTheme.innerRecess))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(RMCATTheme.panelBorder, lineWidth: 1))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
         }
         .background(RMCATTheme.chassisDark)
+    }
+
+    private func voiceChip(_ vocal: DawTrack?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(vocal?.name.uppercased() ?? "LEAD")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+            Text("Vocal")
+                .font(.system(size: 10))
+                .foregroundColor(RMCATTheme.textMuted)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
+    }
+
+    private var keyScaleMenus: some View {
+        HStack(spacing: 10) {
+            Menu {
+                ForEach(CoachCatalog.roots, id: \.self) { k in
+                    Button(k) { store.tuneKey = k }
+                }
+            } label: {
+                Text("\(store.tuneKey) ⌄")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(RMCATTheme.electricBlue)
+            }
+            .coachButtonLayer(2_000)
+
+            Menu {
+                ForEach(CoachCatalog.scales, id: \.self) { s in
+                    Button(s) { store.tuneScale = s }
+                }
+            } label: {
+                Text("\(store.tuneScale) ⌄")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RMCATTheme.electricBlue)
+            }
+            .coachButtonLayer(2_000)
+        }
+    }
+
+    @ViewBuilder
+    private var bottomKnobs: some View {
+        @Bindable var store = store
+        RMCATCompactBottomKnob(
+            title: "RETUNE",
+            value: Binding(get: { Double(store.retuneMs) }, set: { store.retuneMs = Int($0.rounded()) }),
+            range: 0...400,
+            ringColor: RMCATTheme.laserRed,
+            valueText: "\(store.retuneMs) ms"
+        )
+        RMCATCompactBottomKnob(
+            title: "FORMANT",
+            value: Binding(get: { Double(store.formant) }, set: { store.formant = Int($0.rounded()) }),
+            range: -12...12,
+            ringColor: RMCATTheme.electricBlue,
+            valueText: "\(store.formant) st"
+        )
+        RMCATCompactBottomKnob(
+            title: "HUMANIZE",
+            value: $store.humanize,
+            range: 0...100,
+            ringColor: RMCATTheme.electricBlue,
+            valueText: "\(Int(store.humanize))%"
+        )
+        RMCATCompactBottomKnob(
+            title: "PLATE REVERB",
+            value: $store.reverb,
+            range: 0...100,
+            ringColor: RMCATTheme.neonPurple,
+            valueText: "\(Int(store.reverb))%"
+        )
+        RMCATCompactBottomKnob(
+            title: "SPEED/RESPONSE",
+            value: $store.speedResponse,
+            range: 0...100,
+            ringColor: RMCATTheme.metallicGold,
+            valueText: store.speedResponse > 60 ? "Fast" : "Smooth"
+        )
+    }
+
+    private var cypherBar: some View {
+        HStack {
+            Text(CoachCatalog.cypher[store.cypherIndex % CoachCatalog.cypher.count])
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.9))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer()
+            Button {
+                store.cypherIndex = (store.cypherIndex + 1) % CoachCatalog.cypher.count
+            } label: {
+                Text("Next")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(RMCATTheme.panelSurface))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .coachButtonLayer(2_000)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(RMCATTheme.innerRecess))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(RMCATTheme.panelBorder, lineWidth: 1))
     }
 }
 
@@ -502,69 +598,73 @@ struct RMC136CAutoTuneView: View {
 private struct RMCATTopTransportBar: View {
     @Environment(CoachStore.self) private var store
     @Binding var showPageMenu: Bool
+    var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            RMCATCircleButton(icon: "line.3.horizontal", strokeColor: RMCATTheme.metallicGold, bgColor: RMCATTheme.panelSurface) {
-                showPageMenu.toggle()
-            }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: compact ? 6 : 8) {
+                RMCATCircleButton(icon: "line.3.horizontal", strokeColor: RMCATTheme.metallicGold, bgColor: RMCATTheme.panelSurface) {
+                    showPageMenu.toggle()
+                }
 
-            RMCATCircleButton(icon: "backward.end.fill") { store.skipToStart() }
-            RMCATCircleButton(
-                icon: store.playingBeatId != nil ? "pause.fill" : "play.fill",
-                iconColor: store.playingBeatId != nil ? RMCATTheme.metallicGold : .white
-            ) { store.toggleArrangement() }
-            RMCATCircleButton(icon: "stop.fill") { store.stopTransport(rewind: true) }
-            RMCATCircleButton(
-                icon: store.monitorOn ? "mic.fill" : "mic.slash.fill",
-                iconColor: store.monitorOn ? .white : RMCATTheme.laserRed
-            ) { store.toggleMonitor() }
-            RMCATCircleButton(
-                icon: "record.circle",
-                strokeColor: RMCATTheme.laserRed,
-                iconColor: RMCATTheme.laserRed,
-                isActiveGlow: store.isRecording
-            ) { store.toggleRecord() }
-            RMCATCircleButton(icon: "metronome.fill") { store.toggleClick() }
-            RMCATCircleButton(icon: "plus") { store.simulateTake() }
-            RMCATCircleButton(icon: "waveform.and.mic") { store.subview = .auv3 }
+                RMCATCircleButton(icon: "backward.end.fill") { store.skipToStart() }
+                RMCATCircleButton(
+                    icon: store.playingBeatId != nil ? "pause.fill" : "play.fill",
+                    iconColor: store.playingBeatId != nil ? RMCATTheme.metallicGold : .white
+                ) { store.toggleArrangement() }
+                RMCATCircleButton(icon: "stop.fill") { store.stopTransport(rewind: true) }
+                RMCATCircleButton(
+                    icon: store.monitorOn ? "mic.fill" : "mic.slash.fill",
+                    iconColor: store.monitorOn ? .white : RMCATTheme.laserRed
+                ) { store.toggleMonitor() }
+                RMCATCircleButton(
+                    icon: "record.circle",
+                    strokeColor: RMCATTheme.laserRed,
+                    iconColor: RMCATTheme.laserRed,
+                    isActiveGlow: store.isRecording
+                ) { store.toggleRecord() }
+                RMCATCircleButton(icon: "metronome.fill") { store.toggleClick() }
+                RMCATCircleButton(icon: "plus") { store.simulateTake() }
+                RMCATCircleButton(icon: "waveform.and.mic") { store.subview = .auv3 }
 
-            Divider().frame(height: 24).background(RMCATTheme.panelBorder).padding(.horizontal, 2)
+                if !compact {
+                    Divider().frame(height: 24).background(RMCATTheme.panelBorder).padding(.horizontal, 2)
+                }
 
-            HStack(spacing: 4) {
-                Image(systemName: "music.note")
-                    .font(.system(size: 11, weight: .bold))
-                Text(store.tuneKey)
-                    .font(.system(size: 12, weight: .bold))
-            }
-            .foregroundColor(RMCATTheme.electricBlue)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(RMCATTheme.electricBlue.opacity(0.15)))
-            .overlay(Capsule().stroke(RMCATTheme.electricBlue.opacity(0.7), lineWidth: 1))
+                HStack(spacing: 4) {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 11, weight: .bold))
+                    Text(store.tuneKey)
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(RMCATTheme.electricBlue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Capsule().fill(RMCATTheme.electricBlue.opacity(0.15)))
+                .overlay(Capsule().stroke(RMCATTheme.electricBlue.opacity(0.7), lineWidth: 1))
 
-            RMCATCircleButton(icon: "waveform") { store.subview = .timeline }
-            RMCATCircleButton(icon: "slider.vertical.3") { store.subview = .mixer }
-            RMCATCircleButton(icon: "wand.and.stars", bgColor: RMCATTheme.metallicGold, iconColor: .black) {
-                store.subview = .auv3
-            }
-            RMCATCircleButton(icon: "quote.opening") { store.subview = .lyrics }
-            RMCATCircleButton(icon: "line.3.horizontal", strokeColor: RMCATTheme.metallicGold.opacity(0.6), iconColor: RMCATTheme.metallicGold) {
-                showPageMenu.toggle()
-            }
-            RMCATCircleButton(icon: "square.and.arrow.up", bgColor: RMCATTheme.emeraldGreen, iconColor: .black) {
-                store.exportProject()
-            }
-            RMCATCircleButton(icon: "square.split.2x1.fill", bgColor: RMCATTheme.metallicGold, iconColor: .black) {
-                store.studioMixerSplit.toggle()
-                store.subview = .timeline
-            }
+                RMCATCircleButton(icon: "waveform") { store.subview = .timeline }
+                RMCATCircleButton(icon: "slider.vertical.3") { store.subview = .mixer }
+                RMCATCircleButton(icon: "wand.and.stars", bgColor: RMCATTheme.metallicGold, iconColor: .black) {
+                    store.subview = .auv3
+                }
+                RMCATCircleButton(icon: "quote.opening") { store.subview = .lyrics }
+                RMCATCircleButton(icon: "square.and.arrow.up", bgColor: RMCATTheme.emeraldGreen, iconColor: .black) {
+                    store.exportProject()
+                }
+                RMCATCircleButton(icon: "square.split.2x1.fill", bgColor: RMCATTheme.metallicGold, iconColor: .black) {
+                    store.studioMixerSplit.toggle()
+                    store.subview = .timeline
+                }
 
-            Spacer(minLength: 6)
-
-            RMCATStereoPKMeter(isActive: store.playingBeatId != nil || store.isRecording)
+                RMCATStereoPKMeter(
+                    isActive: store.playingBeatId != nil || store.isRecording || store.monitorOn,
+                    left: store.meter.left,
+                    right: store.meter.right
+                )
+            }
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 12)
         .background(
             LinearGradient(
                 colors: [Color(red: 0.14, green: 0.15, blue: 0.18), RMCATTheme.chassisDark],
@@ -598,29 +698,36 @@ private struct RMCATCircleButton: View {
 
 private struct RMCATStereoPKMeter: View {
     let isActive: Bool
+    var left: Double = 0
+    var right: Double = 0
     private let segments = 20
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let levelL = isActive ? Int(11 + 6 * abs(sin(t * 7.2))) : 8
-            let levelR = isActive ? Int(10 + 7 * abs(cos(t * 6.5))) : 7
+        // meter left/right are dBFS (~ -60...0)
+        let levelL = dbToSegments(isActive ? left : -55)
+        let levelR = dbToSegments(isActive ? right : -56)
 
-            VStack(spacing: 2) {
-                ledRow(activeCount: levelL)
-                HStack(spacing: 6) {
-                    Text("PK -60 -40 -30 -20 -5  0 CLIP")
-                        .font(.system(size: 7, weight: .bold, design: .monospaced))
-                        .foregroundColor(RMCATTheme.textMuted)
-                }
-                ledRow(activeCount: levelR)
+        VStack(spacing: 2) {
+            ledRow(activeCount: levelL)
+            HStack(spacing: 6) {
+                Text("PK -60 -40 -30 -20 -5  0 CLIP")
+                    .font(.system(size: 7, weight: .bold, design: .monospaced))
+                    .foregroundColor(RMCATTheme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 6).fill(RMCATTheme.innerRecess))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
+            ledRow(activeCount: levelR)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 6).fill(RMCATTheme.innerRecess))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(RMCATTheme.panelBorder, lineWidth: 1))
         .allowsHitTesting(false)
+    }
+
+    private func dbToSegments(_ db: Double) -> Int {
+        let norm = min(1, max(0, (db + 60) / 60))
+        return max(1, Int((norm * Double(segments)).rounded()))
     }
 
     private func ledRow(activeCount: Int) -> some View {
@@ -821,21 +928,27 @@ private struct RMCATHardwareToggleRow: View {
     }
 }
 
+/// Live pitch contour from CoachStore pitch trails (raw blue + corrected gold).
 private struct RMCATPitchOscilloscopeCanvas: View {
-    let isPlaying: Bool
-    private let pitchLabels = ["C#", "E", "D#", "G", "F", "E", "D#", "C#", "D", "D#", "F", "G#"]
+    let root: String
+    let isLive: Bool
+    let samples: (raw: [Double], corr: [Double])
+
+    private var pitchLabels: [String] {
+        let roots = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+        let start = roots.firstIndex(of: root) ?? 1
+        return (0..<12).map { roots[(start + (11 - $0)) % 12] }
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.033)) { context in
-            let phase = isPlaying ? context.date.timeIntervalSinceReferenceDate * 2.4 : 0.8
-
+        TimelineView(.animation(minimumInterval: 0.033)) { _ in
             Canvas { ctx, size in
                 let leftMargin: CGFloat = 28
                 let w = size.width - leftMargin
                 let h = size.height
-                let midY = h / 2
+                let labels = pitchLabels
+                let rows = labels.count
 
-                let rows = pitchLabels.count
                 for i in 0..<rows {
                     let y = CGFloat(i) / CGFloat(max(rows - 1, 1)) * (h - 24) + 12
                     var gridPath = Path()
@@ -843,31 +956,64 @@ private struct RMCATPitchOscilloscopeCanvas: View {
                     gridPath.addLine(to: CGPoint(x: size.width, y: y))
                     ctx.stroke(gridPath, with: .color(.white.opacity(0.06)), lineWidth: 0.6)
 
-                    let label = Text(pitchLabels[i])
+                    let label = Text(labels[i])
                         .font(.system(size: 8.5, weight: i == 7 ? .bold : .medium, design: .monospaced))
                         .foregroundColor(i == 7 ? RMCATTheme.electricBlue : .white.opacity(0.45))
                     ctx.draw(label, at: CGPoint(x: 14, y: y))
                 }
 
+                let raw = samples.raw
+                let corr = samples.corr
+                let count = max(raw.count, 1)
+                let minHz = 90.0
+                let maxHz = 900.0
+
+                func yFor(_ hz: Double) -> CGFloat {
+                    let clamped = min(maxHz, max(minHz, hz > 55 ? hz : minHz))
+                    let t = log(clamped / minHz) / log(maxHz / minHz)
+                    return 12 + (1 - CGFloat(t)) * (h - 24)
+                }
+
                 var rawPath = Path()
                 var goldPath = Path()
-                let steps = 160
-                for s in 0...steps {
-                    let t = CGFloat(s) / CGFloat(steps)
+                var started = false
+                for i in 0..<count {
+                    let t = CGFloat(i) / CGFloat(max(count - 1, 1))
                     let x = leftMargin + t * w
-                    let env = sin(t * .pi)
-                    let rawY = midY + sin(t * 18 + phase) * 34 * env + cos(t * 42 - phase) * 18 * env
-                    let corrY = midY + sin(t * 18 + phase) * 16 * env
-                    if s == 0 {
-                        rawPath.move(to: CGPoint(x: x, y: rawY))
-                        goldPath.move(to: CGPoint(x: x, y: corrY))
+                    let rh = raw[i]
+                    let ch = corr.indices.contains(i) ? corr[i] : rh
+                    if rh <= 55 && ch <= 55 {
+                        started = false
+                        continue
+                    }
+                    let ry = yFor(rh > 55 ? rh : ch)
+                    let cy = yFor(ch > 55 ? ch : rh)
+                    if !started {
+                        rawPath.move(to: CGPoint(x: x, y: ry))
+                        goldPath.move(to: CGPoint(x: x, y: cy))
+                        started = true
                     } else {
-                        rawPath.addLine(to: CGPoint(x: x, y: rawY))
-                        goldPath.addLine(to: CGPoint(x: x, y: corrY))
+                        rawPath.addLine(to: CGPoint(x: x, y: ry))
+                        goldPath.addLine(to: CGPoint(x: x, y: cy))
                     }
                 }
-                ctx.stroke(rawPath, with: .color(RMCATTheme.electricBlue), lineWidth: 2)
-                ctx.stroke(goldPath, with: .color(RMCATTheme.metallicGold), lineWidth: 2.2)
+
+                if started {
+                    ctx.stroke(rawPath, with: .color(RMCATTheme.electricBlue), lineWidth: 2)
+                    ctx.stroke(goldPath, with: .color(RMCATTheme.metallicGold), lineWidth: 2.2)
+                } else if !isLive {
+                    // Idle placeholder matching photo silhouette when no pitch yet.
+                    var idle = Path()
+                    let midY = h * 0.55
+                    for s in 0...120 {
+                        let t = CGFloat(s) / 120
+                        let x = leftMargin + t * w
+                        let y = midY + sin(t * 14) * 10 * sin(t * .pi)
+                        if s == 0 { idle.move(to: CGPoint(x: x, y: y)) }
+                        else { idle.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                    ctx.stroke(idle, with: .color(RMCATTheme.electricBlue.opacity(0.35)), lineWidth: 1.5)
+                }
             }
         }
         .allowsHitTesting(false)
@@ -908,15 +1054,24 @@ private struct RMCATPianoScaleLockStrip: View {
 }
 
 private struct RMCATMiniSpectrumView: View {
+    let samples: [Double]
+
     var body: some View {
         Canvas { ctx, size in
             var path = Path()
             let midY = size.height * 0.6
+            let count = max(samples.count, 2)
             path.move(to: CGPoint(x: 0, y: midY))
-            for x in stride(from: 0.0, through: size.width, by: 4) {
-                let norm = x / max(size.width, 1)
-                let y = midY - sin(norm * .pi * 5) * 8 - cos(norm * .pi * 11) * 4
-                path.addLine(to: CGPoint(x: x, y: y))
+            for i in 0..<count {
+                let x = CGFloat(i) / CGFloat(count - 1) * size.width
+                let hz = samples[i]
+                let amp: CGFloat
+                if hz > 55 {
+                    amp = CGFloat(min(1, log(hz / 80) / 3.2)) * (size.height * 0.45)
+                } else {
+                    amp = 2
+                }
+                path.addLine(to: CGPoint(x: x, y: midY - amp))
             }
             ctx.stroke(path, with: .color(RMCATTheme.electricBlue), lineWidth: 1.5)
         }
