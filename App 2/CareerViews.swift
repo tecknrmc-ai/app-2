@@ -565,7 +565,7 @@ struct RMPadMenuPanel: View {
                 store.showPadGroupMixer = false
                 store.showPadArrangement = true
                 store.ensurePadTracks()
-                store.warmStudioAudio()
+                Task { @MainActor in store.warmStudioAudio() }
             }
         } else {
             store.subview = .timeline
@@ -576,15 +576,15 @@ struct RMPadMenuPanel: View {
     private func openMixer() {
         onClose()
         if onPadOrPiano {
-            // Pad/piano mixer strip — never jumps to the arrangement studio.
-            if store.showPadArrangement && store.showPadGroupMixer {
-                store.showPadArrangement = false
+            // Full channel-strip mixer page — never the arrangement strip.
+            if store.showPadGroupMixer {
                 store.showPadGroupMixer = false
+                store.showPadArrangement = false
             } else {
-                store.showPadArrangement = true
+                store.showPadArrangement = false
                 store.showPadGroupMixer = true
                 store.ensurePadTracks()
-                store.warmStudioAudio()
+                Task { @MainActor in store.warmStudioAudio() }
             }
         } else {
             store.subview = .mixer
@@ -735,7 +735,7 @@ struct BeatPadView: View {
             padBarTitle("Arrangement", on: store.showPadArrangement && store.showPadGroupMixer == false) {
                 openPadArrangement(mixer: false)
             }
-            padBarTitle("Mixer", on: store.showPadArrangement && store.showPadGroupMixer) {
+            padBarTitle("Mixer", on: store.showPadGroupMixer) {
                 openPadArrangement(mixer: true)
             }
             if store.padFull || store.padSession {
@@ -783,15 +783,22 @@ struct BeatPadView: View {
     }
 
     private func openPadArrangement(mixer: Bool) {
-        let showingThis = store.showPadArrangement && store.showPadGroupMixer == mixer
+        let showingThis = mixer
+            ? store.showPadGroupMixer
+            : (store.showPadArrangement && store.showPadGroupMixer == false)
         if showingThis {
             store.showPadArrangement = false
             store.showPadGroupMixer = false
-        } else {
-            store.showPadArrangement = true
-            store.showPadGroupMixer = mixer
+        } else if mixer {
+            store.showPadArrangement = false
+            store.showPadGroupMixer = true
             store.ensurePadTracks()
-            store.warmStudioAudio()
+            Task { @MainActor in store.warmStudioAudio() }
+        } else {
+            store.showPadGroupMixer = false
+            store.showPadArrangement = true
+            store.ensurePadTracks()
+            Task { @MainActor in store.warmStudioAudio() }
         }
     }
 
@@ -2102,12 +2109,11 @@ struct PortraitPianoPage: View {
             }
             HardwareClick {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    let showing = store.showPadArrangement && store.showPadGroupMixer
-                    if showing {
-                        store.showPadArrangement = false
+                    if store.showPadGroupMixer {
                         store.showPadGroupMixer = false
+                        store.showPadArrangement = false
                     } else {
-                        store.showPadArrangement = true
+                        store.showPadArrangement = false
                         store.showPadGroupMixer = true
                         store.ensurePadTracks()
                     }
@@ -3057,15 +3063,22 @@ struct PianoPage: View {
 
     private func openPadTools(mixer: Bool) {
         withAnimation(.easeInOut(duration: 0.2)) {
-            let showing = store.showPadArrangement && store.showPadGroupMixer == mixer
+            let showing = mixer
+                ? store.showPadGroupMixer
+                : (store.showPadArrangement && store.showPadGroupMixer == false)
             if showing {
                 store.showPadArrangement = false
                 store.showPadGroupMixer = false
-            } else {
-                store.showPadArrangement = true
-                store.showPadGroupMixer = mixer
+            } else if mixer {
+                store.showPadArrangement = false
+                store.showPadGroupMixer = true
                 store.ensurePadTracks()
-                store.warmStudioAudio()
+                Task { @MainActor in store.warmStudioAudio() }
+            } else {
+                store.showPadGroupMixer = false
+                store.showPadArrangement = true
+                store.ensurePadTracks()
+                Task { @MainActor in store.warmStudioAudio() }
             }
         }
     }
@@ -3781,7 +3794,7 @@ struct SidewaysPad: View {
             .clipped()
             #endif
 
-            if store.showSequencer == false, store.showPadArrangement {
+            if store.showSequencer == false, store.showPadArrangement, store.showPadGroupMixer == false {
                 PadArrangementStrip()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }

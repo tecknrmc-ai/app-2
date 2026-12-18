@@ -1268,85 +1268,66 @@ struct SSLChannelChassis: View {
     @State private var dynOpen = false
     @State private var eqOpen = false
     @State private var auxOpen = false
+    @State private var insertOpen = false
     @State private var routeMenu: String?
     @State private var openIO = false
 
     private var sync: DAWSyncCoordinator { store.sync }
     private var number: String { tone.number.isEmpty ? String(format: "CH %02d", state.trackNumber) : tone.number }
+    private var isVocalTrack: Bool {
+        store.tracks.first(where: { $0.id == state.trackID })?.kind == .vocal
+    }
+
+    /// Natural-height stack — sections never stretch or jump out of bounds when opened/closed.
+    private var stripStack: some View {
+        VStack(spacing: 3) {
+            headerBay
+            if showsLiveRoute { ioBay }
+            inputBay
+            flowRibbon
+            filtersBay
+            insertBay
+            collapsibleStack
+            masterBay
+            scribble
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .top)
+    }
 
     var body: some View {
         Group {
             if let columnHeight {
-                // Phone / short columns: keep one continuous strip (no top/bottom split).
-                let useSingleSection = columnHeight < 520
-                if useSingleSection {
+                let bottom = min(columnHeight * 0.38, 220)
+                let top = max(96, columnHeight - bottom)
+                VStack(spacing: 0) {
                     ScrollView(.vertical, showsIndicators: true) {
-                        VStack(spacing: 4) {
+                        VStack(spacing: 3) {
                             headerBay
                             if showsLiveRoute { ioBay }
                             inputBay
                             flowRibbon
                             filtersBay
                             insertBay
-                            // Closed DYN/EQ/AUX sit flush — no spacer between headers.
                             collapsibleStack
-                            masterBay
-                            scribble
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    .frame(height: columnHeight)
+                    .frame(height: top)
                     .scrollDisabled(store.controlHeld)
-                } else {
-                    let bottom = columnHeight * 0.42
-                    let top = max(80, columnHeight - bottom)
                     VStack(spacing: 0) {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            // Stretch only fixed bays. Collapsible DYN/EQ/AUX keep natural height
-                            // so closed headers sit directly under each other.
-                            let stretchCount = CGFloat(showsLiveRoute ? 6 : 5)
-                            let bay = max(56, (top - 48) / stretchCount)
-                            VStack(spacing: 4) {
-                                tallBay(minHeight: bay) { headerBay }
-                                if showsLiveRoute {
-                                    tallBay(minHeight: bay) { ioBay }
-                                }
-                                tallBay(minHeight: bay) { inputBay }
-                                tallBay(minHeight: bay) { flowRibbon }
-                                tallBay(minHeight: bay) { filtersBay }
-                                tallBay(minHeight: bay) { insertBay }
-                                collapsibleStack
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .top)
-                        }
-                        .frame(height: top)
-                        .scrollDisabled(store.controlHeld)
-                        VStack(spacing: 0) {
-                            masterBay
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            scribble
-                        }
-                        .frame(height: bottom)
+                        masterBay
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        scribble
                     }
-                    .frame(height: columnHeight)
+                    .frame(height: bottom)
                 }
+                .frame(height: columnHeight)
             } else {
-                VStack(spacing: 2) {
-                    headerBay
-                    if showsLiveRoute { ioBay }
-                    inputBay
-                    flowRibbon
-                    filtersBay
-                    insertBay
-                    collapsibleStack
-                    masterBay
-                    scribble
-                }
-                .padding(4)
+                stripStack
             }
         }
         .background(SSLMetal.frame)
@@ -1355,13 +1336,7 @@ struct SSLChannelChassis: View {
         .overlay(alignment: .topTrailing) { screw.padding(4) }
         .overlay(alignment: .bottomLeading) { screw.padding(4) }
         .overlay(alignment: .bottomTrailing) { screw.padding(4) }
-    }
-
-    /// Lengthens one upper module so the bays share the space above the fader.
-    private func tallBay<Content: View>(minHeight: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .top)
-            .background(SSLMetal.bay)
+        .clipped()
     }
 
     /// DYN → EQ → AUX. Closed headers stack with zero gap; open bays expand in place.
@@ -1381,29 +1356,30 @@ struct SSLChannelChassis: View {
         return track.kind == .vocal || track.kind == .instrument
     }
 
-    /// Vocal and external-instrument strips. IN and OUT open the live device list.
-    /// IN / OUT routing collapses so the strip starts clean. Opens on demand.
+    /// Vocal and external-instrument strips. Compact closed header; opens only the route list.
     private var ioBay: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: openIO ? 4 : 0) {
             HardwareClick { openIO.toggle() } label: {
-                HStack(spacing: 6) {
-                    Text("IN / OUT")
-                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                HStack(spacing: 4) {
+                    Text("I/O")
+                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
                         .foregroundStyle(SSLMetal.amber)
                     Spacer(minLength: 0)
                     Image(systemName: openIO ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(SSLMetal.slate)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 3))
                 .contentShape(Rectangle())
             }
             if openIO {
                 routeBay
             }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var routeBay: some View {
@@ -1544,8 +1520,11 @@ struct SSLChannelChassis: View {
     private var inputBay: some View {
         bay(tight: true) {
             HStack(alignment: .center, spacing: 4) {
-                greyKnobRow("TRIM", value: trimNorm, readout: String(format: "%+.0f", state.inputGainDB)) { next in
-                    sync.updateStrip(state.trackID) { $0.inputGainDB = Float(-20 + next * 40) }
+                // TRIM only on vocal tracks (Logic-style mic pre).
+                if isVocalTrack {
+                    greyKnobRow("TRIM", value: trimNorm, readout: String(format: "%+.0f", state.inputGainDB)) { next in
+                        sync.updateStrip(state.trackID) { $0.inputGainDB = Float(-20 + next * 40) }
+                    }
                 }
                 SSLInputMeter(trackID: state.trackID)
                     .frame(width: 10, height: 36)
@@ -1553,11 +1532,13 @@ struct SSLChannelChassis: View {
                     SSLPush(title: "Ø", on: state.phaseInverted, tint: SSLMetal.amber, compact: true) {
                         sync.updateStrip(state.trackID) { $0.phaseInverted.toggle() }
                     }
-                    SSLPush(title: "+48V", on: state.phantomPower, tint: SSLMetal.amber, compact: true) {
-                        sync.updateStrip(state.trackID) { strip in
-                            strip.phantomPower.toggle()
+                    if isVocalTrack {
+                        SSLPush(title: "+48V", on: state.phantomPower, tint: SSLMetal.amber, compact: true) {
+                            sync.updateStrip(state.trackID) { strip in
+                                strip.phantomPower.toggle()
+                            }
+                            store.phantomOn = sync.strip(for: state.trackID)?.phantomPower ?? store.phantomOn
                         }
-                        store.phantomOn = sync.strip(for: state.trackID)?.phantomPower ?? store.phantomOn
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -1574,19 +1555,19 @@ struct SSLChannelChassis: View {
 
     private var flowRibbon: some View {
         let live = signalLive
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 3) {
             ribbon
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 routePill("F>D", ssl.filtToDyn) { store.updateSSL(state.trackID) { $0.filtToDyn.toggle() } }
                 routePill("D PRE", ssl.dynPreEQ) { store.updateSSL(state.trackID) { $0.dynPreEQ.toggle() } }
                 routePill("EQ>", ssl.eqPostIns) { store.updateSSL(state.trackID) { $0.eqPostIns.toggle() } }
             }
         }
-        .padding(8)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SSLMetal.bay)
-        .overlay(Rectangle().stroke(live ? SSLMetal.amber.opacity(0.85) : Color.black.opacity(0.65), lineWidth: live ? 1.5 : 1))
-        .shadow(color: live ? SSLMetal.amber.opacity(0.45) : .clear, radius: live ? 8 : 0)
+        .overlay(Rectangle().stroke(live ? SSLMetal.amber.opacity(0.7) : Color.black.opacity(0.55), lineWidth: 1))
     }
 
     private var ribbonNodes: [String] {
@@ -1612,18 +1593,17 @@ struct SSLChannelChassis: View {
 
     private var ribbon: some View {
         let live = signalLive
-        return HStack(spacing: 3) {
+        return HStack(spacing: 2) {
             ForEach(Array(ribbonNodes.enumerated()), id: \.offset) { index, node in
                 Text(node)
-                    .font(.system(size: 12, weight: .heavy, design: .monospaced))
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
                     .foregroundStyle(live ? SSLMetal.amber : SSLMetal.ink)
-                    .shadow(color: live ? SSLMetal.amber.opacity(0.95) : .clear, radius: live ? 5 : 0)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.55)
                 if index < ribbonNodes.count - 1 {
-                    Text("›")
-                        .font(.system(size: 12, weight: .heavy))
-                        .foregroundStyle(live ? SSLMetal.amber.opacity(0.8) : SSLMetal.slate)
+                    Text("·")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(live ? SSLMetal.amber.opacity(0.7) : SSLMetal.slate)
                 }
             }
         }
@@ -1655,30 +1635,32 @@ struct SSLChannelChassis: View {
     }
 
     private var insertBay: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            sectionHead("INSERT", open: nil, engaged: ssl.insertIn) {
+        VStack(alignment: .leading, spacing: insertOpen ? 2 : 0) {
+            sectionHead("INSERT", open: $insertOpen, engaged: ssl.insertIn) {
                 store.updateSSL(state.trackID) { $0.insertIn.toggle() }
                 sync.updateStrip(state.trackID) { _ in }
             }
-            VStack(spacing: 1) {
-                ForEach(0..<4, id: \.self) { index in
-                    insertRow(index)
+            if insertOpen {
+                VStack(spacing: 1) {
+                    ForEach(0..<4, id: \.self) { index in
+                        insertRow(index)
+                    }
                 }
-            }
-            .opacity(ssl.insertIn ? 1 : 0.35)
-            .allowsHitTesting(ssl.insertIn)
-            HStack(spacing: 2) {
-                Capsule().fill(Color.black).frame(width: 2, height: 10)
-                SSLPush(title: ssl.insertPost ? "POST" : "PRE", on: ssl.insertPost, tint: SSLMetal.blue, compact: true) {
-                    guard ssl.insertIn else { return }
-                    store.updateSSL(state.trackID) { $0.insertPost.toggle() }
+                .opacity(ssl.insertIn ? 1 : 0.35)
+                .allowsHitTesting(ssl.insertIn)
+                HStack(spacing: 2) {
+                    Capsule().fill(Color.black).frame(width: 2, height: 10)
+                    SSLPush(title: ssl.insertPost ? "POST" : "PRE", on: ssl.insertPost, tint: SSLMetal.blue, compact: true) {
+                        guard ssl.insertIn else { return }
+                        store.updateSSL(state.trackID) { $0.insertPost.toggle() }
+                    }
+                    .frame(width: 36)
+                    Spacer(minLength: 0)
                 }
-                .frame(width: 36)
-                Spacer(minLength: 0)
             }
         }
-        .padding(3)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(insertOpen ? 3 : 2)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(SSLMetal.bay)
         .overlay(Rectangle().stroke(Color.black.opacity(0.65), lineWidth: 1))
     }
@@ -2205,10 +2187,23 @@ struct SSLPush: View {
                 .foregroundStyle(on ? .black : SSLMetal.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, minHeight: compact ? 14 : 16)
+                .frame(maxWidth: .infinity, minHeight: compact ? 15 : 17)
                 .padding(.horizontal, 2)
-                .background(on ? tint : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
-                .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(on ? 0.35 : 0.12), lineWidth: 1))
+                .background(
+                    LinearGradient(
+                        colors: on
+                            ? [tint.opacity(0.95), tint.opacity(0.7)]
+                            : [Color.white.opacity(0.12), Color.black.opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    in: RoundedRectangle(cornerRadius: 3, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(Color.white.opacity(on ? 0.45 : 0.16), lineWidth: 1)
+                )
+                .shadow(color: on ? tint.opacity(0.35) : .clear, radius: on ? 2 : 0, y: 1)
                 .contentShape(Rectangle())
         }
     }

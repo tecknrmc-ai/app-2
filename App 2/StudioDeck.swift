@@ -212,94 +212,96 @@ struct StudioDeck: View {
 
     private var commandBar: some View {
         @Bindable var store = store
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             RMPadMenuButton(open: $showPageMenu)
             transportButtons
             captureMenu
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-            Text(store.displaySongTitle)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .lineLimit(1)
-                .frame(maxWidth: 140)
-            if store.saveProgress > 0 {
-                ProgressView(value: min(1, store.saveProgress))
-                    .frame(width: 56)
-            }
-            StudioToggle(system: "arrow.uturn.backward", title: "Undo", on: store.canUndo, tint: .white) {
-                store.undo()
-            }
-            StudioToggle(system: "arrow.uturn.forward", title: "Redo", on: store.canRedo, tint: .white) {
-                store.redo()
-            }
-            // Clock paints alone — never wrap TimelineView inside HardwareClick (that relaid out play controls).
-            TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { _ in
-                HStack(spacing: 10) {
-                    readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
-                    readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
+                HStack(spacing: 8) {
+                    Text(store.displaySongTitle)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .frame(maxWidth: 120)
+                    if store.saveProgress > 0 {
+                        ProgressView(value: min(1, store.saveProgress))
+                            .frame(width: 48)
+                    }
+                    StudioToggle(system: "arrow.uturn.backward", title: "Undo", on: store.canUndo, tint: .white) {
+                        store.undo()
+                    }
+                    StudioToggle(system: "arrow.uturn.forward", title: "Redo", on: store.canRedo, tint: .white) {
+                        store.redo()
+                    }
+                    TimelineView(.periodic(from: .now, by: 1.0 / 8.0)) { _ in
+                        HStack(spacing: 8) {
+                            readout("BAR", CoachFormat.barClock(shownPlayhead, bars: store.songBars), .coachAmber)
+                            readout("TIME", CoachFormat.timeClock(shownPlayhead, bpm: store.bpm), .coachMint)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { showBars = true }
+                    .transaction { $0.animation = nil }
+                    tempoStepper
+                    Menu {
+                        Picker("Key", selection: $store.tuneKey) {
+                            ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
+                        }
+                        Picker("Scale", selection: $store.tuneScale) {
+                            ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(store.tuneKey)
+                                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        }
+                        .foregroundStyle(Color.coachSky)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("\(store.tuneKey) \(store.tuneScale)")
+                    // Page icons sit in front of the peak meter for arrangement space.
+                    ForEach([DawSub.timeline, .mixer, .auv3, .lyrics]) { item in
+                        HardwareClick {
+                            store.subview = item
+                            store.releaseControl()
+                        } label: {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(store.subview == item ? .black : .white.opacity(0.85))
+                                .frame(width: 30, height: 30)
+                                .background(store.subview == item ? Color.coachAmber : Color.white.opacity(0.08), in: Circle())
+                        }
+                        .help(item.label)
+                    }
+                    SessionPeakBar(full: true, onClear: { store.clearClips() })
+                    Spacer(minLength: 4)
+                    HardwareClick { showRMXSounds.toggle() } label: {
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(showRMXSounds ? Color.black : Color.coachMint)
+                            .frame(width: 32, height: 32)
+                            .background(showRMXSounds ? Color.coachAmber : Color.white.opacity(0.08), in: Circle())
+                    }
+                    .help("RMXSounds bank — drag a loop onto the arrangement")
+                    StudioToggle(system: "slider.vertical.3", title: "Channel", on: store.studioChannelOpen, tint: .white) { store.studioChannelOpen.toggle() }
+                    StudioToggle(system: "waveform", title: "FX", on: showFX, tint: .white) { showFX.toggle() }
+                    StudioToggle(system: "square.grid.2x2.fill", title: "RMPAD", on: store.padFull, tint: .coachAmber) {
+                        store.openPadScreen()
+                    }
+                    StudioToggle(system: "pianokeys", title: "Piano", on: store.pianoFull, tint: .coachSky) {
+                        store.openPianoScreen()
+                    }
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { showBars = true }
-            .transaction { $0.animation = nil }
-            tempoStepper
-            Menu {
-                Picker("Key", selection: $store.tuneKey) {
-                    ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
-                }
-                Picker("Scale", selection: $store.tuneScale) {
-                    ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
-                }
-            } label: {
-                Text("\(store.tuneKey) \(store.tuneScale)")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.coachSky)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            HardwareClick {
-                store.addTrack(kind: .instrument, stereo: true)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("Add")
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.coachAmber, in: Capsule())
-            }
-            .help("Adds a channel. The same track appears in the arrangement.")
-            SessionPeakBar(full: true, onClear: { store.clearClips() })
-            Spacer(minLength: 4)
-            HardwareClick { showRMXSounds.toggle() } label: {
-                Text("RMXSounds")
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(showRMXSounds ? Color.black : Color.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(showRMXSounds ? Color.coachAmber : Color.white.opacity(0.08), in: Capsule())
-            }
-            .help("Opens the sound bank on the right. Drag a loop onto the arrangement.")
-            StudioToggle(system: "slider.vertical.3", title: "Channel", on: store.studioChannelOpen, tint: .white) { store.studioChannelOpen.toggle() }
-            StudioToggle(system: "waveform", title: "FX", on: showFX, tint: .white) { showFX.toggle() }
-            StudioToggle(system: "square.grid.2x2.fill", title: "RMPAD", on: store.padFull, tint: .coachAmber) {
-                store.openPadScreen()
-            }
-            StudioToggle(system: "pianokeys", title: "Piano", on: store.pianoFull, tint: .coachSky) {
-                store.openPianoScreen()
-            }
-            }
-            .padding(.vertical, 8)
+                .padding(.vertical, 8)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 82)
+        .frame(height: 72)
         .background(Color(red: 13/255, green: 17/255, blue: 26/255).opacity(0.92))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).allowsHitTesting(false) }
         .coachChromeLayer()
@@ -351,21 +353,15 @@ struct StudioDeck: View {
             Button("Use Interface on Instrument") { store.chooseExternalLane("instrument") }
             Button("Refresh Inputs") { store.refreshCaptureInputs() }
         } label: {
-            VStack(spacing: 1) {
-                Text(store.captureKind == "None" ? "NO INPUT" : store.captureKind.uppercased())
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
-                Text(store.externalRecordLane == "instrument" ? "INST" : "VOCAL")
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-            .foregroundStyle(store.captureKind == "Interface" ? Color.coachMint : (store.captureKind == "Earphones" ? Color.coachSky : Color.white.opacity(0.45)))
-            .frame(minWidth: 78, minHeight: 36)
-            .padding(.horizontal, 6)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Image(systemName: store.captureKind == "None" ? "mic.slash.fill" : "mic.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(store.captureKind == "Interface" ? Color.coachMint : (store.captureKind == "Earphones" ? Color.coachSky : Color.white.opacity(0.55)))
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.08), in: Circle())
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help(store.captureName)
+        .help(store.captureName.isEmpty ? "Input" : "\(store.captureKind) · \(store.captureName)")
         .onAppear { store.refreshCaptureInputs() }
     }
 
@@ -515,24 +511,22 @@ struct StudioDeck: View {
         .background(Color.coachInset)
     }
 
+    /// Tools under the page icons — keeps arrangement surface taller.
     private var studioMenu: some View {
-        let pages: [DawSub] = [.timeline, .mixer, .auv3, .lyrics]
-        return HStack(spacing: 6) {
-            ForEach(pages) { item in
-                HardwareClick {
-                    store.subview = item
-                    store.releaseControl()
-                } label: {
-                    Text(item.label)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(store.subview == item ? Color.black : .white.opacity(0.75))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(store.subview == item ? Color.coachAmber : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .contentShape(Rectangle())
-                }
+        HStack(spacing: 6) {
+            PressClick { showTrackRail.toggle() } label: {
+                Image(systemName: showTrackRail ? "sidebar.left" : "sidebar.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
+                    .frame(width: 30, height: 28)
+                    .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
             }
+            .help("Tracks list")
+            ArrangeMenus(gridOn: showGrid) { showGrid.toggle() }
+            arrangementZoomControls
+            Spacer(minLength: 0)
         }
+        .frame(height: 34)
         .contentShape(Rectangle())
     }
 
@@ -829,22 +823,6 @@ struct StudioDeck: View {
         VStack(spacing: 0) {
             // Toolbar chrome — never under file-drop / lane overlays.
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        PressClick { showTrackRail.toggle() } label: {
-                            Label("Tracks", systemImage: showTrackRail ? "sidebar.left" : "sidebar.right")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
-                                .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
-                        }
-                        ArrangeMenus(gridOn: showGrid) { showGrid.toggle() }
-                        arrangementZoomControls
-                    }
-                }
-                .frame(height: 44)
-                .padding(.horizontal, 8)
                 ArrangementSignatureBar(onUpload: {
                     // Root ContentView owns the fileImporter — avoids menu/sheet dismiss races.
                     store.importingArrangement = true
@@ -1284,6 +1262,7 @@ struct StudioDeck: View {
             }
             .frame(width: laneWidth, alignment: .leading)
             .contentShape(Rectangle())
+            // DragGesture(minimumDistance: 0) also parks the playhead on a Logic-style click.
             .gesture(playheadDrag)
             .overlay(alignment: .trailing) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)

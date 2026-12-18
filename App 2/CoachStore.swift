@@ -544,7 +544,8 @@ final class CoachStore {
 
     func openPadGroupMixer() {
         openPadScreen()
-        showPadArrangement = true
+        // Mixer page shows channel strips; do not also open the arrangement strip.
+        showPadArrangement = false
         showPadGroupMixer = true
     }
 
@@ -3356,23 +3357,53 @@ final class CoachStore {
             runFourBarCount()
             return
         }
+        // Logic-style: arm selected track (or keep an already-armed track), then record from the playhead.
         refreshCaptureInputs()
-        guard let track = externalRecordTrack() else {
-            flash("Select a vocal track, or an instrument track with an interface")
+        var track = recordTarget() ?? externalRecordTrack()
+        if track == nil, let selected = tracks.first(where: { $0.id == selectedTrackId && $0.id != "trk-master" }) {
+            track = selected
+        }
+        guard let track else {
+            flash("Select a track, then press Record (R)")
             return
         }
-        if track.kind == .instrument {
-            guard captureKind == "Interface" else {
-                flash("Plug in an interface to record piano, guitar, or another instrument")
+        if track.kind == .instrument && isExternalInstrument(track) {
+            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
+                flash("Plug in a mic or interface to record this instrument track")
                 return
             }
-            recordMode = "instrument"
-        } else {
+            recordMode = captureKind == "Interface" ? "instrument" : "vocal"
+        } else if track.kind == .vocal {
             guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
-                flash("No microphone is available")
+                flash("No microphone is available — pick an input in the top bar")
                 return
             }
             recordMode = "vocal"
+        } else if track.id == "trk-piano" || pianoFull {
+            ensurePianoTrack()
+            armEasyLoop()
+            recordMode = "piano"
+            recordTrackId = "trk-piano"
+            isRecording = true
+            monitorOn = false
+            runFourBarCount()
+            return
+        } else if track.id == "trk-rmpad" || track.id.hasPrefix("trk-pad-") || padFull {
+            ensurePadTracks()
+            armEasyLoop()
+            recordMode = "pads"
+            recordTrackId = "trk-rmpad"
+            isRecording = true
+            monitorOn = false
+            runFourBarCount()
+            return
+        } else {
+            // Default audio punch on the selected arrangement track.
+            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
+                flash("Pick an input, arm the track, then press Record")
+                return
+            }
+            recordMode = track.kind == .instrument ? "instrument" : "vocal"
         }
         for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
         selectedTrackId = track.id
@@ -3387,11 +3418,11 @@ final class CoachStore {
                 return
             }
             self.refreshCaptureInputs()
-            guard self.inputAccepted(for: self.recordMode) else {
+            guard self.inputAccepted(for: self.recordMode) || self.captureKind == "Computer" else {
                 let needsInterface = self.recordMode == "instrument"
                 self.flash(needsInterface
                     ? "Plug in an interface to record piano, guitar, or another instrument"
-                    : "The computer microphone is not available")
+                    : "No microphone is available — choose an input")
                 return
             }
             self.runFourBarCount()
@@ -3906,8 +3937,10 @@ final class CoachStore {
         }
         recordTrackId = track.id
         recordMode = mode
-        playhead = 1
-        recordOriginBar = 1
+        // Logic-style: punch from the current playhead (or loop start when looping).
+        let origin = loopOn ? loopStart : max(1, playhead)
+        playhead = origin
+        recordOriginBar = origin
         recordStartedAt = Date()
         padHits.removeAll()
         let id = "take-\(Int(Date().timeIntervalSince1970 * 1000))"

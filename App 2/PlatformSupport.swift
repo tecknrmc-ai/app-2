@@ -9,15 +9,20 @@ import AppKit
 #endif
 
 enum PlatformHaptics {
+    #if os(iOS)
+    private static let mediumGen = UIImpactFeedbackGenerator(style: .medium)
+    private static let heavyGen = UIImpactFeedbackGenerator(style: .heavy)
+    #endif
+
     static func medium() {
         #if os(iOS)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        mediumGen.impactOccurred()
         #endif
     }
 
     static func heavy(intensity: CGFloat = 1) {
         #if os(iOS)
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred(intensity: intensity)
+        heavyGen.impactOccurred(intensity: intensity)
         #endif
     }
 }

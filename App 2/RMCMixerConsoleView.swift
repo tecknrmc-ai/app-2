@@ -196,48 +196,35 @@ struct ArrangementSignatureBar: View {
                     .frame(width: 28, height: 28)
                     .background(RMCTheme.amber.opacity(menuOpen ? 0.28 : 0.14), in: Circle())
             }
-            .help("Opens arrangement tools: split drums onto tracks, build Intro/Hook/Verse, add transitions, duck the 808, freeze or split stems, and show ghost notes.")
-            HardwareClick {
-                onUpload()
+            .help("Arrangement tools: sections, stems, transitions, ghost notes.")
+            // Single Upload/Add control — root fileImporter; avoids duplicate pickers.
+            Menu {
+                Button("Upload Audio File", systemImage: "square.and.arrow.up") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onUpload() }
+                }
+                Divider()
+                Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
+                Button("Instrument · Stereo") { store.addTrack(kind: .instrument, stereo: true) }
+                Button("Vocal · Mono") { store.addTrack(kind: .vocal, stereo: false) }
+                Button("Vocal · Stereo") { store.addTrack(kind: .vocal, stereo: true) }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 12, weight: .bold))
                     Text("Upload")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .bold))
                 }
                 .foregroundStyle(.black)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .frame(height: 28)
                 .background(Color.coachMint, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .help("Uploads an audio file onto its own arrangement track.")
-            Menu {
-                Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
-                Button("Instrument · Stereo") { store.addTrack(kind: .instrument, stereo: true) }
-                Button("Vocal · Mono") { store.addTrack(kind: .vocal, stereo: false) }
-                Button("Vocal · Stereo") { store.addTrack(kind: .vocal, stereo: true) }
-                Divider()
-                Button("Upload Audio File", systemImage: "square.and.arrow.up") {
-                    // Wait for the menu to close before presenting the picker.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { onUpload() }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("Add")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                }
-                .foregroundStyle(Color.coachMint)
-                .padding(.horizontal, 8)
-                .frame(height: 28)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .coachButtonLayer(10_000)
-            .help("Adds a track, or uploads an audio file onto the arrangement.")
+            .help("Upload audio or add a track.")
             HardwareClick {
                 store.addSongSection(at: Int(store.playhead.rounded()), bars: 8)
             } label: {

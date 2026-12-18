@@ -276,7 +276,7 @@ enum WavePeaks {
         return cache
     }()
 
-    static func load(url: URL, buckets: Int = 160) -> [CGFloat] {
+    static func load(url: URL, buckets: Int = 480) -> [CGFloat] {
         let key = "\(url.path)#\(buckets)#\(url.fileSize)" as NSString
         if let hit = cache.object(forKey: key) { return hit.values }
         guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return [] }

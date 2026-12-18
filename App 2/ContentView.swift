@@ -95,18 +95,27 @@ struct ContentView: View {
             } else if store.padSession {
                 PadMenuSession()
             } else if store.padFull {
-                SidewaysPad()
-            } else if store.pianoFull {
-                VStack(spacing: 0) {
-                    SidewaysPiano()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                    if store.showPadArrangement {
-                        PadArrangementStrip()
-                    }
+                // Mixer must open channel strips — never the arrangement strip.
+                if store.showPadGroupMixer {
+                    PadMixerPage()
+                } else {
+                    SidewaysPad()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+            } else if store.pianoFull {
+                if store.showPadGroupMixer {
+                    PadMixerPage()
+                } else {
+                    VStack(spacing: 0) {
+                        SidewaysPiano()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        if store.showPadArrangement {
+                            PadArrangementStrip()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                }
             } else if store.tab == .brands {
                 framed { PhoneShell() }
             } else {
