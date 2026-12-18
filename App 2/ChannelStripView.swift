@@ -1,10 +1,19 @@
 import SwiftUI
 
-/// Fixed-width (120pt) hardware-glass channel strip. Pure UI — bind a `ChannelModel`.
+/// Hardware-glass channel strip. Pure UI — bind a `ChannelModel`.
+/// `compact` is for the studio home side strip (narrow, fill column). Full mixer pages use the doubled width.
 struct ChannelStripView: View {
     @Binding var channel: ChannelModel
     var showsIOMenu: Bool = true
+    var stripWidth: CGFloat = ConsoleTheme.channelWidth
+    var compact: Bool = false
     var onSelect: (() -> Void)? = nil
+
+    private var faderHeight: CGFloat { compact ? 110 : 168 }
+    private var eqHeight: CGFloat { compact ? 36 : 52 }
+    private var dynHeight: CGFloat { compact ? 48 : 62 }
+    private var knobSize: CGFloat { compact ? 22 : 28 }
+    private var panSize: CGFloat { compact ? 26 : 34 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -12,27 +21,33 @@ struct ChannelStripView: View {
                 .frame(height: 3)
                 .shadow(color: channel.accent.opacity(0.8), radius: 3, y: 1)
 
-            VStack(spacing: 4) {
+            VStack(spacing: compact ? 3 : 4) {
                 header
                 if showsIOMenu { ioRow }
                 moduleDivider
                 trimRow
-                MiniEQGraph(points: $channel.eqPoints, accent: ConsoleTheme.amber, height: 52)
+                MiniEQGraph(points: $channel.eqPoints, accent: ConsoleTheme.amber, height: eqHeight)
                 filterRow
                 dynamicsModule
-                insertsModule
-                auxModule
-                RotaryKnob(value: $channel.pan, size: 34, accent: ConsoleTheme.textPrimary, label: "L   C   R")
+                if compact == false {
+                    insertsModule
+                    auxModule
+                } else {
+                    compactAuxRow
+                }
+                RotaryKnob(value: $channel.pan, size: panSize, accent: ConsoleTheme.textPrimary, label: compact ? nil : "L   C   R")
                     .padding(.vertical, 1)
+                Spacer(minLength: 4)
                 faderModule
                 footerButtons
-                nameFooter
+                typeFooter
             }
-            .padding(.horizontal, 5)
+            .padding(.horizontal, compact ? 4 : 5)
             .padding(.top, 4)
             .padding(.bottom, 5)
         }
-        .frame(width: ConsoleTheme.channelWidth)
+        .frame(width: stripWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(
             LinearGradient(
                 colors: [ConsoleTheme.stripTop, ConsoleTheme.stripBottom],
@@ -43,28 +58,35 @@ struct ChannelStripView: View {
         .overlay { brushedTexture.allowsHitTesting(false) }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(ConsoleTheme.stripBorder, lineWidth: 1))
-        .contentShape(Rectangle())
-        .onTapGesture { onSelect?() }
     }
 
     private var header: some View {
-        HStack(spacing: 2) {
-            Text("\(channel.code) \(channel.name)")
-                .font(.system(size: 8.5, weight: .bold))
-                .foregroundStyle(channel.accent)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 0)
-            Image(systemName: channel.icon)
-                .font(.system(size: 8.5))
-                .foregroundStyle(channel.accent.opacity(0.9))
+        Button {
+            onSelect?()
+        } label: {
+            HStack(spacing: 2) {
+                Text(channel.name)
+                    .font(.system(size: compact ? 9 : 11, weight: .bold))
+                    .foregroundStyle(channel.accent)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.55)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: channel.icon)
+                    .font(.system(size: compact ? 8 : 10))
+                    .foregroundStyle(channel.accent.opacity(0.9))
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(channel.name)
     }
 
     private var ioRow: some View {
         HStack {
-            Text("I/O ›")
-                .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+            Text(channel.code)
+                .font(.system(size: compact ? 7 : 8, weight: .bold, design: .monospaced))
                 .foregroundStyle(ConsoleTheme.textSecondary)
             Spacer(minLength: 0)
             Text(channel.sampleRate)
@@ -87,13 +109,13 @@ struct ChannelStripView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            RotaryKnob(value: $channel.trim, size: 28, accent: channel.accent)
+            RotaryKnob(value: $channel.trim, size: knobSize, accent: channel.accent)
             Spacer(minLength: 0)
             VStack(spacing: 2) {
                 Button { channel.phaseInvert.toggle() } label: {
                     Text("Ø")
                         .font(.system(size: 7.5, weight: .bold))
-                        .frame(width: 26, height: 13)
+                        .frame(width: compact ? 22 : 26, height: 13)
                         .background(channel.phaseInvert ? ConsoleTheme.amber : Color(consoleHex: 0x1D202A))
                         .foregroundStyle(channel.phaseInvert ? .black : ConsoleTheme.textSecondary)
                         .clipShape(RoundedRectangle(cornerRadius: 2))
@@ -102,7 +124,7 @@ struct ChannelStripView: View {
                 Button { channel.phantom48V.toggle() } label: {
                     Text("+48V")
                         .font(.system(size: 6, weight: .bold, design: .monospaced))
-                        .frame(width: 26, height: 13)
+                        .frame(width: compact ? 22 : 26, height: 13)
                         .background(channel.phantom48V ? ConsoleTheme.red.opacity(0.9) : Color(consoleHex: 0x1D202A))
                         .foregroundStyle(channel.phantom48V ? .white : ConsoleTheme.textSecondary)
                         .clipShape(RoundedRectangle(cornerRadius: 2))
@@ -110,7 +132,7 @@ struct ChannelStripView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
+        .padding(compact ? 3 : 4)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))
@@ -120,18 +142,18 @@ struct ChannelStripView: View {
         HStack {
             RotaryKnob(
                 value: $channel.hpf,
-                size: 26,
+                size: compact ? 20 : 26,
                 accent: ConsoleTheme.cyan,
                 label: "HPF",
-                readout: "\(Int(20 + channel.hpf * 280))"
+                readout: compact ? nil : "\(Int(20 + channel.hpf * 280))"
             )
             Spacer(minLength: 0)
             RotaryKnob(
                 value: $channel.lpf,
-                size: 26,
+                size: compact ? 20 : 26,
                 accent: ConsoleTheme.cyan,
                 label: "LPF",
-                readout: String(format: "%.1fk", 2 + channel.lpf * 18)
+                readout: compact ? nil : String(format: "%.1fk", 2 + channel.lpf * 18)
             )
         }
         .padding(.horizontal, 4)
@@ -144,10 +166,10 @@ struct ChannelStripView: View {
     private var dynamicsModule: some View {
         VStack(spacing: 2) {
             HStack(spacing: 4) {
-                DynamicsGraph(threshold: channel.threshold, accent: ConsoleTheme.amber)
-                    .frame(height: 44)
-                SegmentedLEDMeter(level: channel.grLevel, segments: 10, width: 4.5)
-                    .frame(width: 10, height: 44)
+                DynamicsGraph(threshold: $channel.threshold, accent: ConsoleTheme.amber)
+                    .frame(height: compact ? 32 : 44)
+                SegmentedLEDMeter(level: channel.grLevel, segments: compact ? 8 : 10, width: 4.5)
+                    .frame(width: 10, height: compact ? 32 : 44)
             }
             HStack {
                 Text(String(format: "Atk %.0f", channel.attack * 100))
@@ -156,14 +178,21 @@ struct ChannelStripView: View {
                 Spacer()
                 Text(String(format: "Thr %.0f", channel.threshold * -24))
             }
-            .font(.system(size: 6.2, weight: .medium, design: .monospaced))
+            .font(.system(size: compact ? 5.5 : 6.2, weight: .medium, design: .monospaced))
             .foregroundStyle(ConsoleTheme.textSecondary)
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.75)
+            if compact == false {
+                HStack(spacing: 6) {
+                    RotaryKnob(value: $channel.attack, size: 18, accent: ConsoleTheme.amber, label: "ATK")
+                    RotaryKnob(value: $channel.release, size: 18, accent: ConsoleTheme.amber, label: "REL")
+                    RotaryKnob(value: $channel.threshold, size: 18, accent: ConsoleTheme.amber, label: "THR")
+                }
+            }
         }
         .padding(4)
-        .frame(height: 62)
+        .frame(height: dynHeight + (compact ? 0 : 28))
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))
@@ -207,6 +236,18 @@ struct ChannelStripView: View {
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))
     }
 
+    private var compactAuxRow: some View {
+        HStack(spacing: 2) {
+            ForEach(0..<min(2, channel.auxSends.count), id: \.self) { idx in
+                RotaryKnob(value: $channel.auxSends[idx], size: 16, accent: channel.accent, label: idx == 0 ? "A1" : "A2")
+                if idx == 0 { Spacer(minLength: 0) }
+            }
+        }
+        .padding(3)
+        .background(ConsoleTheme.moduleBg)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
     private var faderModule: some View {
         HStack(spacing: 4) {
             VStack(spacing: 3) {
@@ -220,14 +261,16 @@ struct ChannelStripView: View {
 
             HardwareFader(value: $channel.fader)
                 .frame(maxWidth: .infinity)
+                .frame(maxHeight: .infinity)
 
             HStack(spacing: 2) {
-                SegmentedLEDMeter(level: channel.mute ? 0 : channel.meterL, segments: 22, width: 5)
-                SegmentedLEDMeter(level: channel.mute ? 0 : channel.meterR, segments: 22, width: 5)
+                SegmentedLEDMeter(level: channel.mute ? 0 : channel.meterL, segments: compact ? 18 : 22, width: compact ? 4 : 5)
+                SegmentedLEDMeter(level: channel.mute ? 0 : channel.meterR, segments: compact ? 18 : 22, width: compact ? 4 : 5)
             }
             .padding(.vertical, 4)
         }
-        .frame(height: 145)
+        .frame(minHeight: faderHeight)
+        .frame(maxHeight: .infinity)
         .padding(4)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
@@ -243,14 +286,15 @@ struct ChannelStripView: View {
         }
     }
 
-    private var nameFooter: some View {
-        Text(channel.name)
-            .font(.system(size: 8.5, weight: .bold))
+    /// Channel type at the bottom (VOCAL / INSTRUMENT / MIDI / MASTER / …).
+    private var typeFooter: some View {
+        Text(channel.channelType)
+            .font(.system(size: compact ? 8 : 9, weight: .heavy, design: .monospaced))
             .foregroundStyle(ConsoleTheme.textPrimary)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity)
-            .frame(height: 18)
+            .frame(height: compact ? 16 : 18)
             .background(channel.accent.opacity(0.28))
             .clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(channel.accent.opacity(0.6), lineWidth: 0.6))

@@ -742,11 +742,11 @@ struct StudioDeck: View {
             let id = store.sync.selectedTrackID
             let track = store.tracks.first { $0.id == id } ?? store.studioArrangementTracks.first
             let stripID = track?.id ?? id
-            // Same HD hardware-glass strip as the Mixer page (fixed width, live store bindings).
+            // Studio side strip fills the Channel column top→bottom — not the doubled mixer width.
             LiveHDSideStrip(trackID: stripID, columnHeight: geo.size.height)
-                .frame(width: ConsoleTheme.channelWidth + 8, height: geo.size.height, alignment: .top)
+                .frame(width: ConsoleTheme.sideChannelWidth + 8, height: geo.size.height, alignment: .top)
         }
-        .frame(width: ConsoleTheme.channelWidth + 16)
+        .frame(width: ConsoleTheme.sideChannelWidth + 16)
         .frame(maxHeight: .infinity)
         .padding(.leading, 6)
         .background(ConsoleTheme.bg)
@@ -922,7 +922,6 @@ struct StudioDeck: View {
                             }
                         }
                         .frame(width: laneWidth, alignment: .leading)
-                        .contentShape(Rectangle())
                         .overlay { arrangementOverlay }
                         .animation(nil, value: store.songBars)
                         .transaction { txn in
@@ -935,7 +934,8 @@ struct StudioDeck: View {
                     .coordinateSpace(name: "arrangeViewport")
                     .contentMargins(.horizontal, 0, for: .scrollContent)
                     .defaultScrollAnchor(.leading)
-                    .gesture(arrangementZoom)
+                    // Pinch must not own clicks — simultaneous keeps track / ruler hits alive on macOS.
+                    .simultaneousGesture(arrangementZoom)
                 }
                 .coordinateSpace(name: "studioArrange")
                 .overlay {
@@ -1279,8 +1279,8 @@ struct StudioDeck: View {
 
     private var ruler: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SongSectionLane(barWidth: barWidth, bars: store.songBars, originBar: 1)
-            cycleRuler
+            Color.clear.frame(height: 16) // section + cycle overlays sit here
+            Color.clear.frame(height: 16)
             HStack(spacing: 0) {
                 ForEach(0..<max(1, store.songBars), id: \.self) { bar in
                     Text(showsBarNumber(bar) ? "\(bar)" : "")
@@ -1292,20 +1292,40 @@ struct StudioDeck: View {
                 }
             }
             .frame(width: laneWidth, alignment: .leading)
-            .contentShape(Rectangle())
-            // Ruler-only playhead scrub — never covers track lanes below.
-            .gesture(playheadDrag)
-            .overlay(alignment: .trailing) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color.coachAmber)
-                    .frame(width: 14, height: rowHeight - 16)
-                    .padding(.trailing, 1)
-                    .contentShape(Rectangle())
-                    .help("Drag to add or remove bars")
-                    .gesture(barLengthDrag)
-            }
+            .allowsHitTesting(false)
         }
         .frame(width: laneWidth, height: rowHeight, alignment: .topLeading)
+        .background(Color.white.opacity(0.03))
+        .contentShape(Rectangle())
+        // AppKit scrub — nested ScrollViews swallow SwiftUI DragGesture on macOS.
+        .macPlayheadScrub(
+            onScrub: { point in
+                store.releaseControl()
+                let target = bar(at: point.x)
+                scrubBar = target
+                store.playhead = target
+            },
+            onEnded: {
+                let target = scrubBar ?? store.playhead
+                scrubBar = nil
+                store.seekArrangement(to: target)
+            }
+        )
+        .overlay(alignment: .top) {
+            VStack(alignment: .leading, spacing: 0) {
+                SongSectionLane(barWidth: barWidth, bars: store.songBars, originBar: 1)
+                cycleRuler
+            }
+        }
+        .overlay(alignment: .trailing) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color.coachAmber)
+                .frame(width: 14, height: rowHeight - 16)
+                .padding(.trailing, 1)
+                .contentShape(Rectangle())
+                .help("Drag to add or remove bars")
+                .highPriorityGesture(barLengthDrag)
+        }
         .coordinateSpace(name: "cycleLane")
         .animation(nil, value: store.songBars)
     }
@@ -1580,6 +1600,17 @@ struct StudioDeck: View {
         .frame(width: laneLabelWidth, height: trackStackHeight(track), alignment: .top)
         .contentShape(Rectangle())
         .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.14) : (store.selectedTrackId == track.id ? Color.white.opacity(0.06) : Color.clear))
+        .macLaneHit(
+            onClick: {
+                store.releaseControl()
+                store.selectedClipId = nil
+                store.pickTrack(track.id)
+            },
+            onDoubleClick: {
+                store.releaseControl()
+                openTrackEditor(track)
+            }
+        )
         .overlay(alignment: .trailing) {
             if store.arrangeTool == .move, track.id != "trk-master" {
                 HStack(spacing: 2) {
@@ -1596,15 +1627,19 @@ struct StudioDeck: View {
                 .padding(.trailing, 4)
             }
         }
-        .onTapGesture(count: 2) {
-            store.releaseControl()
-            openTrackEditor(track)
-        }
-        .onTapGesture {
-            store.releaseControl()
-            store.selectedClipId = nil
-            store.pickTrack(track.id)
-        }
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                store.releaseControl()
+                openTrackEditor(track)
+            }
+        )
+        .highPriorityGesture(
+            TapGesture().onEnded {
+                store.releaseControl()
+                store.selectedClipId = nil
+                store.pickTrack(track.id)
+            }
+        )
         .contextMenu {
             Button("Edit") { store.noteEditTrackID = track.id }
             Button("Open Mini Editor") { openTrackEditor(track) }
@@ -1781,6 +1816,16 @@ struct StudioDeck: View {
             .contentShape(Rectangle())
             .coordinateSpace(name: "lane-\(track.id)")
             .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.1) : (store.selectedTrackId == track.id ? Color.white.opacity(0.08) : Color.clear))
+            .macLaneHit(
+                onClick: {
+                    store.releaseControl()
+                    store.pickTrack(track.id)
+                },
+                onDoubleClick: {
+                    store.releaseControl()
+                    openTrackEditor(track)
+                }
+            )
             .onTapGesture(count: 2) {
                 store.releaseControl()
                 openTrackEditor(track)
@@ -2188,6 +2233,7 @@ private struct TimelineClip: View {
             .overlay(alignment: .leading) { edgeHandle(leading: true) }
             .overlay(alignment: .trailing) { edgeHandle(leading: false) }
             .clipped()
+            // Offset only the drawn clip — do not pad the hit box across empty lane space.
             .offset(x: originX)
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.4)

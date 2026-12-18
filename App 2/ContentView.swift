@@ -1161,7 +1161,7 @@ struct PadMenuSession: View {
     }
 }
 
-/// Full-page mixer opened from RMPad or piano. The pads stay off this screen.
+/// Mixer opened from RMPad or piano. Fullscreen fills the window; Split keeps pads/piano visible above a large mixer (same height band as arrangement).
 struct PadMixerPage: View {
     @Environment(CoachStore.self) private var store
     @State private var showPageMenu = false
@@ -1192,6 +1192,20 @@ struct PadMixerPage: View {
                         .padding(.vertical, 6)
                         .background(Color.white.opacity(0.12), in: Capsule())
                 }
+                HardwareClick {
+                    store.padMixerFullscreen.toggle()
+                } label: {
+                    Text(store.padMixerFullscreen ? "Split" : "Full Mixer")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(store.padMixerFullscreen ? .white : .black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            store.padMixerFullscreen ? Color.white.opacity(0.12) : Color.coachAmber,
+                            in: Capsule()
+                        )
+                }
+                .help(store.padMixerFullscreen ? "Show pads and mixer together" : "Fill the window with the mixer")
                 PageTransport()
                 SessionPeakBar(full: true, onClear: { store.clearClips() })
                 Spacer(minLength: 0)
@@ -1200,9 +1214,34 @@ struct PadMixerPage: View {
             .padding(.vertical, 8)
             .background(Color(red: 13/255, green: 17/255, blue: 26/255))
             .coachChromeLayer()
-            RMCMixerConsoleView(scope: .padGroup)
+
+            if store.padMixerFullscreen {
+                RMCMixerConsoleView(scope: .padGroup)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .zIndex(0)
+            } else {
+                // Same idea as arrangement under pads: play surface on top, mixer strip below (~arrangement height).
+                VStack(spacing: 0) {
+                    Group {
+                        if store.pianoFull {
+                            SidewaysPiano()
+                        } else {
+                            BeatPadView()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minHeight: 200)
+                    .clipped()
+                    Rectangle()
+                        .fill(Color.white.opacity(0.14))
+                        .frame(height: 1)
+                    RMCMixerConsoleView(scope: .padGroup)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 360)
+                        .clipped()
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .zIndex(0)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RMCTheme.obsidian)
@@ -1398,6 +1437,15 @@ struct PadArrangementStrip: View {
         .frame(width: gridWidth, height: rulerHeight, alignment: .topLeading)
         .background(Color.white.opacity(0.04))
         .contentShape(Rectangle())
+        .macPlayheadScrub(
+            onScrub: { point in
+                store.releaseControl()
+                store.playhead = 1 + Double(point.x / max(barWidth, 1))
+            },
+            onEnded: {
+                store.seekArrangement(to: store.playhead)
+            }
+        )
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -1592,6 +1640,7 @@ struct PadArrangementStrip: View {
         .frame(width: 118, height: trackStackHeight(track), alignment: .top)
         .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.16) : Color.clear)
         .contentShape(Rectangle())
+        .macLaneHit(onClick: { store.pickTrack(track.id) })
         .onTapGesture { store.pickTrack(track.id) }
         .onLongPressGesture(minimumDuration: 0.4) { heldTrackID = track.id }
     }
@@ -1620,6 +1669,7 @@ struct PadArrangementStrip: View {
             .contentShape(Rectangle())
             .coordinateSpace(name: "padLane-\(track.id)")
             .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.08) : Color.clear)
+            .macLaneHit(onClick: { store.pickTrack(track.id) })
             .onTapGesture { store.pickTrack(track.id) }
             .onLongPressGesture(minimumDuration: 0.4) { heldTrackID = track.id }
             if track.showAutomation {

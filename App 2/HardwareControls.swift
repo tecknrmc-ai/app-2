@@ -166,37 +166,44 @@ struct MiniEQGraph: View {
 // MARK: - DynamicsGraph
 
 struct DynamicsGraph: View {
-    var threshold: Double
+    @Binding var threshold: Double
     var accent: Color = ConsoleTheme.amber
 
     var body: some View {
-        Canvas { ctx, size in
-            let gridColor = Color(consoleHex: 0x252834).opacity(0.55)
-            for i in 1..<3 {
-                let y = size.height * CGFloat(i) / 3
-                var p = Path()
-                p.move(to: CGPoint(x: 0, y: y))
-                p.addLine(to: CGPoint(x: size.width, y: y))
-                ctx.stroke(p, with: .color(gridColor), lineWidth: 0.5)
-                let x = size.width * CGFloat(i) / 3
-                var pv = Path()
-                pv.move(to: CGPoint(x: x, y: 0))
-                pv.addLine(to: CGPoint(x: x, y: size.height))
-                ctx.stroke(pv, with: .color(gridColor), lineWidth: 0.5)
+        GeometryReader { geo in
+            Canvas { ctx, size in
+                let gridColor = Color(consoleHex: 0x252834).opacity(0.55)
+                for i in 1..<3 {
+                    let y = size.height * CGFloat(i) / 3
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: y))
+                    p.addLine(to: CGPoint(x: size.width, y: y))
+                    ctx.stroke(p, with: .color(gridColor), lineWidth: 0.5)
+                    let x = size.width * CGFloat(i) / 3
+                    var pv = Path()
+                    pv.move(to: CGPoint(x: x, y: 0))
+                    pv.addLine(to: CGPoint(x: x, y: size.height))
+                    ctx.stroke(pv, with: .color(gridColor), lineWidth: 0.5)
+                }
+
+                var unity = Path()
+                unity.move(to: CGPoint(x: 0, y: size.height))
+                unity.addLine(to: CGPoint(x: size.width, y: 0))
+                ctx.stroke(unity, with: .color(Color.white.opacity(0.12)), style: StrokeStyle(lineWidth: 0.6, dash: [2, 2]))
+
+                let tx = size.width * CGFloat(min(1, max(0, threshold)))
+                let ty = size.height * (1 - CGFloat(min(1, max(0, threshold))))
+                var comp = Path()
+                comp.move(to: CGPoint(x: 0, y: size.height))
+                comp.addLine(to: CGPoint(x: tx, y: ty))
+                comp.addLine(to: CGPoint(x: size.width, y: ty * 0.42))
+                ctx.stroke(comp, with: .color(accent), lineWidth: 1.4)
             }
-
-            var unity = Path()
-            unity.move(to: CGPoint(x: 0, y: size.height))
-            unity.addLine(to: CGPoint(x: size.width, y: 0))
-            ctx.stroke(unity, with: .color(Color.white.opacity(0.12)), style: StrokeStyle(lineWidth: 0.6, dash: [2, 2]))
-
-            let tx = size.width * CGFloat(min(1, max(0, threshold)))
-            let ty = size.height * (1 - CGFloat(min(1, max(0, threshold))))
-            var comp = Path()
-            comp.move(to: CGPoint(x: 0, y: size.height))
-            comp.addLine(to: CGPoint(x: tx, y: ty))
-            comp.addLine(to: CGPoint(x: size.width, y: ty * 0.42))
-            ctx.stroke(comp, with: .color(accent), lineWidth: 1.4)
+            .contentShape(Rectangle())
+            .controlGrab { drag in
+                let next = 1 - Double(drag.location.y / max(1, geo.size.height))
+                threshold = min(1, max(0, next))
+            }
         }
         .background(ConsoleTheme.moduleDeep)
         .clipShape(RoundedRectangle(cornerRadius: 3))
@@ -289,8 +296,9 @@ struct HardwareFader: View {
 
     var body: some View {
         GeometryReader { geo in
-            let capHeight: CGFloat = 32
-            let usableHeight = max(1, geo.size.height - capHeight)
+            let height = max(geo.size.height, 80)
+            let capHeight: CGFloat = 36
+            let usableHeight = max(1, height - capHeight)
             let yPos = (1 - min(1, max(0, value))) * usableHeight
 
             ZStack(alignment: .top) {
@@ -298,25 +306,27 @@ struct HardwareFader: View {
                     ForEach(["+12", "+6", "0", "-6", "-12", "-24", "-36", "-60"], id: \.self) { label in
                         HStack(spacing: 2) {
                             Text(label)
-                                .font(.system(size: 6, weight: .medium, design: .monospaced))
+                                .font(.system(size: 7, weight: .medium, design: .monospaced))
                                 .foregroundStyle(ConsoleTheme.textSecondary.opacity(0.75))
-                                .frame(width: 16, alignment: .trailing)
+                                .frame(width: 18, alignment: .trailing)
                                 .monospacedDigit()
                             Spacer(minLength: 0)
                             Rectangle()
                                 .fill(Color.white.opacity(label == "0" ? 0.35 : 0.14))
-                                .frame(width: label == "0" ? 7 : 5, height: 0.5)
+                                .frame(width: label == "0" ? 8 : 5, height: 0.5)
                         }
                         if label != "-60" { Spacer(minLength: 0) }
                     }
                 }
                 .padding(.vertical, capHeight / 2)
+                .allowsHitTesting(false)
 
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.black.opacity(0.85))
-                    .frame(width: 4, height: geo.size.height - 8)
+                    .frame(width: 5, height: height - 8)
                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.1), lineWidth: 0.5))
                     .padding(.top, 4)
+                    .allowsHitTesting(false)
 
                 ZStack {
                     RoundedRectangle(cornerRadius: 3)
@@ -332,25 +342,29 @@ struct HardwareFader: View {
                                 endPoint: .bottom
                             )
                         )
-                        .frame(width: 22, height: capHeight)
+                        .frame(width: 26, height: capHeight)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black.opacity(0.75), lineWidth: 0.8))
                         .shadow(color: .black.opacity(0.7), radius: 3, y: 2)
 
                     Rectangle()
                         .fill(Color(consoleHex: 0x1E2028))
-                        .frame(width: 16, height: 2)
+                        .frame(width: 18, height: 2)
                 }
                 .offset(y: yPos)
-                .contentShape(Rectangle())
-                .controlGrab { drag in
-                    let newValue = 1 - (drag.location.y - capHeight / 2) / usableHeight
-                    value = min(1, max(0, Double(newValue)))
-                } onDoubleTap: {
-                    withAnimation(.spring(response: 0.2)) { value = 60.0 / 72.0 }
-                }
+                .allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: geo.size.width, height: height)
+            // Full-height grab — cap-only overlays were missing fader drags on macOS.
+            .contentShape(Rectangle())
+            .controlGrab { drag in
+                let newValue = 1 - (drag.location.y - capHeight / 2) / usableHeight
+                value = min(1, max(0, Double(newValue)))
+            } onDoubleTap: {
+                withAnimation(.spring(response: 0.2)) { value = 60.0 / 72.0 }
+            }
         }
+        .frame(minHeight: 80)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -369,14 +383,14 @@ struct InsertPill: View {
                     .frame(width: 4.5, height: 4.5)
                     .shadow(color: plugin.isActive ? plugin.color.opacity(0.8) : .clear, radius: 1.5)
                 Text(plugin.name)
-                    .font(.system(size: 6.8, weight: .medium, design: .rounded))
+                    .font(.system(size: 7.5, weight: .medium, design: .rounded))
                     .foregroundStyle(plugin.isActive ? ConsoleTheme.textPrimary : ConsoleTheme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 4)
-            .frame(height: 16)
+            .frame(height: 18)
             .background(Color(consoleHex: plugin.isActive ? 0x1E222D : 0x14161D))
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(consoleHex: 0x353B4D), lineWidth: 0.5))
@@ -396,7 +410,7 @@ struct StripToggleButton: View {
             isOn.toggle()
         } label: {
             Text(title)
-                .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
                 .foregroundStyle(isOn ? .black : ConsoleTheme.textSecondary)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)

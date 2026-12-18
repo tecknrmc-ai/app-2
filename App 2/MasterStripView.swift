@@ -1,9 +1,13 @@
 import SwiftUI
 
-/// Dedicated master bus strip (~136pt) with loudness, vectorscope, and limiter curve.
+/// Master bus strip — same width/height as channel strips on full mixer pages.
 struct MasterStripView: View {
     @Binding var master: ChannelModel
     var phase: Double
+    var stripWidth: CGFloat = ConsoleTheme.masterWidth
+    var compact: Bool = false
+
+    private var faderHeight: CGFloat { compact ? 110 : 168 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,14 +15,16 @@ struct MasterStripView: View {
                 .frame(height: 3)
                 .shadow(color: ConsoleTheme.cyan.opacity(0.9), radius: 3, y: 1)
 
-            VStack(spacing: 5) {
+            VStack(spacing: compact ? 4 : 5) {
                 HStack {
-                    Text("MASTER")
-                        .font(.system(size: 9.5, weight: .black, design: .monospaced))
+                    Text(master.name.isEmpty ? "Master" : master.name)
+                        .font(.system(size: compact ? 9 : 11, weight: .black, design: .monospaced))
                         .foregroundStyle(ConsoleTheme.cyan)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.55)
                     Spacer(minLength: 0)
                     Image(systemName: "slider.vertical.3")
-                        .font(.system(size: 8.5))
+                        .font(.system(size: compact ? 8 : 10))
                         .foregroundStyle(ConsoleTheme.cyan)
                 }
 
@@ -34,26 +40,30 @@ struct MasterStripView: View {
                 }
 
                 loudnessCard
-                VectorscopeView(phase: phase)
-                    .frame(height: 72)
-                DynamicsGraph(threshold: max(0.55, master.threshold), accent: ConsoleTheme.amber)
-                    .frame(height: 52)
-                RotaryKnob(value: $master.pan, size: 30, accent: ConsoleTheme.cyan, label: "L   C   R")
+                if compact == false {
+                    VectorscopeView(phase: phase)
+                        .frame(height: 72)
+                    DynamicsGraph(threshold: $master.threshold, accent: ConsoleTheme.amber)
+                        .frame(height: 52)
+                }
+                RotaryKnob(value: $master.pan, size: compact ? 26 : 30, accent: ConsoleTheme.cyan, label: compact ? nil : "L   C   R")
+                Spacer(minLength: 4)
                 faderRow
-                Text("Master")
-                    .font(.system(size: 9, weight: .bold))
+                Text("MASTER")
+                    .font(.system(size: compact ? 8 : 9, weight: .heavy, design: .monospaced))
                     .foregroundStyle(ConsoleTheme.cyan)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 18)
+                    .frame(height: compact ? 16 : 18)
                     .background(ConsoleTheme.cyan.opacity(0.2))
                     .clipShape(RoundedRectangle(cornerRadius: 3))
                     .overlay(RoundedRectangle(cornerRadius: 3).stroke(ConsoleTheme.cyan.opacity(0.6), lineWidth: 0.6))
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, compact ? 4 : 6)
             .padding(.top, 4)
             .padding(.bottom, 5)
         }
-        .frame(width: ConsoleTheme.masterWidth)
+        .frame(width: stripWidth)
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(
             LinearGradient(
                 colors: [ConsoleTheme.stripTop, ConsoleTheme.stripBottom],
@@ -67,12 +77,12 @@ struct MasterStripView: View {
 
     private var loudnessCard: some View {
         HStack(spacing: 4) {
-            SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: 18, width: 9)
-            SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: 18, width: 9)
+            SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: compact ? 14 : 18, width: compact ? 7 : 9)
+            SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: compact ? 14 : 18, width: compact ? 7 : 9)
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f", master.lufs))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(.system(size: compact ? 10 : 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(ConsoleTheme.cyan)
                     .monospacedDigit()
                 Text("LUFS")
@@ -80,8 +90,8 @@ struct MasterStripView: View {
                     .foregroundStyle(ConsoleTheme.textSecondary)
             }
         }
-        .frame(height: 82)
-        .padding(6)
+        .frame(height: compact ? 56 : 82)
+        .padding(compact ? 4 : 6)
         .background(ConsoleTheme.moduleDeep)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 0.7))
@@ -102,14 +112,16 @@ struct MasterStripView: View {
 
             HardwareFader(value: $master.fader)
                 .frame(maxWidth: .infinity)
+                .frame(maxHeight: .infinity)
 
             HStack(spacing: 3) {
-                SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: 22, width: 6)
-                SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: 22, width: 6)
+                SegmentedLEDMeter(level: master.mute ? 0 : master.meterL, segments: compact ? 18 : 22, width: compact ? 5 : 6)
+                SegmentedLEDMeter(level: master.mute ? 0 : master.meterR, segments: compact ? 18 : 22, width: compact ? 5 : 6)
             }
             .padding(.vertical, 4)
         }
-        .frame(height: 145)
+        .frame(minHeight: faderHeight)
+        .frame(maxHeight: .infinity)
         .padding(4)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))

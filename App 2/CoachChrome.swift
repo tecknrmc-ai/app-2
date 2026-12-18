@@ -152,6 +152,115 @@ private final class MacControlDragNSView: NSView {
         onEnded?()
     }
 }
+
+/// Full-bleed AppKit scrubber for arrangement rulers — ScrollView never eats the drag.
+struct MacPlayheadScrubView: NSViewRepresentable {
+    var onScrub: (CGPoint) -> Void
+    var onEnded: () -> Void = {}
+
+    func makeNSView(context: Context) -> MacPlayheadScrubNSView {
+        let view = MacPlayheadScrubNSView()
+        view.onScrub = onScrub
+        view.onEnded = onEnded
+        return view
+    }
+
+    func updateNSView(_ nsView: MacPlayheadScrubNSView, context: Context) {
+        nsView.onScrub = onScrub
+        nsView.onEnded = onEnded
+    }
+}
+
+final class MacPlayheadScrubNSView: NSView {
+    var onScrub: ((CGPoint) -> Void)?
+    var onEnded: (() -> Void)?
+    private var active = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        active = true
+        window?.makeFirstResponder(self)
+        let local = convert(event.locationInWindow, from: nil)
+        onScrub?(local)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard active else { return }
+        onScrub?(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard active else { return }
+        active = false
+        onScrub?(convert(event.locationInWindow, from: nil))
+        onEnded?()
+    }
+}
+
+/// Empty-lane AppKit click target — selects tracks when SwiftUI onTapGesture dies inside ScrollView.
+struct MacLaneHitView: NSViewRepresentable {
+    var onClick: () -> Void
+    var onDoubleClick: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> MacLaneHitNSView {
+        let view = MacLaneHitNSView()
+        view.onClick = onClick
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: MacLaneHitNSView, context: Context) {
+        nsView.onClick = onClick
+        nsView.onDoubleClick = onDoubleClick
+    }
+}
+
+final class MacLaneHitNSView: NSView {
+    var onClick: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(point) ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount >= 2 {
+            onDoubleClick?()
+        } else {
+            onClick?()
+        }
+    }
+}
 #endif
 
 extension View {
@@ -161,6 +270,32 @@ extension View {
         onDoubleTap: (() -> Void)? = nil
     ) -> some View {
         modifier(ControlGrab(onChanged: onChanged, onEnded: onEnded, onDoubleTap: onDoubleTap))
+    }
+
+    /// macOS arrangement ruler scrub — no-op overlay on iOS (SwiftUI gesture stays).
+    @ViewBuilder
+    func macPlayheadScrub(onScrub: @escaping (CGPoint) -> Void, onEnded: @escaping () -> Void = {}) -> some View {
+        #if os(macOS)
+        self.overlay {
+            MacPlayheadScrubView(onScrub: onScrub, onEnded: onEnded)
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// macOS empty-lane track pick — drawn under content so clips / buttons keep priority.
+    @ViewBuilder
+    func macLaneHit(onClick: @escaping () -> Void, onDoubleClick: (() -> Void)? = nil) -> some View {
+        #if os(macOS)
+        ZStack {
+            MacLaneHitView(onClick: onClick, onDoubleClick: onDoubleClick)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 

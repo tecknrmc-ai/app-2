@@ -76,6 +76,8 @@ final class CoachStore {
     var showPadArrangement = false
     /// Pad subgroup mixer on the RMPad arrangement page.
     var showPadGroupMixer = false
+    /// When true, RMPad/piano mixer fills the window; when false, pads stay visible above a large mixer strip.
+    var padMixerFullscreen = false
     var showSequencer = false
     /// Length of the step loop. Independent of the song length. Starts as an 8-bar cycle.
     var seqBars = 8
@@ -4412,6 +4414,11 @@ final class CoachStore {
             masterMute: master?.mute == true
         )
         applyLiveAutomation()
+    }
+
+    /// Public entry for mixer strips / console bridge.
+    func pushMixNow() {
+        pushMix()
     }
 
     private func stripVoices() -> [StudioAudio.StripVoice] {
