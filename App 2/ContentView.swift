@@ -1334,7 +1334,7 @@ struct PadArrangementStrip: View {
                 }
             }
         }
-        .scrollDisabled(store.arrangeTool == .lasso || store.controlHeld)
+        .scrollDisabled(store.arrangeTool == .lasso)
         .background(Color.black.opacity(0.28))
     }
 

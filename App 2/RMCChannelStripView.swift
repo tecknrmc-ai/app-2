@@ -114,6 +114,7 @@ struct ChannelStripColumnView: View, Equatable {
             maxWidth: usesFixedWidth ? width : .infinity,
             alignment: .top
         )
+        .clipped()
         .background(SSLMetal.frame)
         .overlay(
             RoundedRectangle(cornerRadius: 6)
@@ -1331,12 +1332,13 @@ struct SSLChannelChassis: View {
             }
         }
         .background(SSLMetal.frame)
-        .overlay { grain }
-        .overlay(alignment: .topLeading) { screw.padding(4) }
-        .overlay(alignment: .topTrailing) { screw.padding(4) }
-        .overlay(alignment: .bottomLeading) { screw.padding(4) }
-        .overlay(alignment: .bottomTrailing) { screw.padding(4) }
+        .overlay { grain.allowsHitTesting(false) }
+        .overlay(alignment: .topLeading) { screw.padding(4).allowsHitTesting(false) }
+        .overlay(alignment: .topTrailing) { screw.padding(4).allowsHitTesting(false) }
+        .overlay(alignment: .bottomLeading) { screw.padding(4).allowsHitTesting(false) }
+        .overlay(alignment: .bottomTrailing) { screw.padding(4).allowsHitTesting(false) }
         .clipped()
+        .contentShape(Rectangle())
     }
 
     /// DYN → EQ → AUX. Closed headers stack with zero gap; open bays expand in place.
@@ -1383,76 +1385,96 @@ struct SSLChannelChassis: View {
     }
 
     private var routeBay: some View {
-        let input = store.captureKind == "None" ? "No microphone" : "\(store.captureKind) · \(store.captureName)"
+        let input = store.captureKind == "None" ? "No mic" : "\(store.captureKind) · \(store.captureName)"
         let outputDevice = store.playbackDevices.first { $0.id == store.playbackDeviceID }
-        let output = "\(outputDevice?.kind ?? "Computer Speakers") · \(outputDevice?.name ?? "System Default")"
-        return VStack(alignment: .leading, spacing: 6) {
+        let output = "\(outputDevice?.kind ?? "Speakers") · \(outputDevice?.name ?? "Default")"
+        return VStack(alignment: .leading, spacing: 3) {
             HardwareClick {
                 routeMenu = routeMenu == "in" ? nil : "in"
-                store.refreshCaptureInputs()
+                if routeMenu == "in" { store.refreshCaptureInputs() }
             } label: {
                 routeLabel("IN", input, open: routeMenu == "in")
             }
             if routeMenu == "in" {
-                if store.captureInputs.isEmpty {
-                    Text("No microphone")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(SSLMetal.slate)
-                }
-                ForEach(store.captureInputs) { item in
-                    HardwareClick {
-                        store.useCaptureInput(item.id)
-                        routeMenu = nil
-                    } label: {
-                        routeChoice("\(item.kind) · \(item.name)", on: item.id == store.selectedCaptureID)
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        if store.captureInputs.isEmpty {
+                            Text("No mic")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SSLMetal.slate)
+                        }
+                        ForEach(store.captureInputs) { item in
+                            HardwareClick {
+                                store.useCaptureInput(item.id)
+                                routeMenu = nil
+                            } label: {
+                                routeChoice("\(item.kind) · \(item.name)", on: item.id == store.selectedCaptureID)
+                            }
+                        }
                     }
                 }
+                .frame(maxHeight: 52)
+                .clipped()
             }
             HardwareClick {
                 routeMenu = routeMenu == "out" ? nil : "out"
-                store.refreshPlaybackDevices()
+                if routeMenu == "out" { store.refreshPlaybackDevices() }
             } label: {
                 routeLabel("OUT", output, open: routeMenu == "out")
             }
             if routeMenu == "out" {
-                ForEach(store.playbackDevices) { device in
-                    HardwareClick {
-                        store.setPlaybackOutput(device.id)
-                        routeMenu = nil
-                    } label: {
-                        routeChoice("\(device.kind) · \(device.name)", on: device.id == store.playbackDeviceID)
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(store.playbackDevices) { device in
+                            HardwareClick {
+                                store.setPlaybackOutput(device.id)
+                                routeMenu = nil
+                            } label: {
+                                routeChoice("\(device.kind) · \(device.name)", on: device.id == store.playbackDeviceID)
+                            }
+                        }
                     }
                 }
+                .frame(maxHeight: 52)
+                .clipped()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(3)
+        .clipped()
     }
 
     private func routeLabel(_ title: String, _ value: String, open: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                .font(.system(size: 8, weight: .heavy, design: .monospaced))
                 .foregroundStyle(SSLMetal.amber)
             Text(value)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(.system(size: 8, weight: .bold, design: .monospaced))
                 .foregroundStyle(SSLMetal.ink)
-                .lineLimit(2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+            Image(systemName: open ? "chevron.up" : "chevron.down")
+                .font(.system(size: 7, weight: .bold))
+                .foregroundStyle(SSLMetal.slate)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(6)
-        .background(open ? SSLMetal.amber.opacity(0.18) : Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 4))
+        .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(open ? SSLMetal.amber.opacity(0.18) : Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 3))
     }
 
     private func routeChoice(_ title: String, on: Bool) -> some View {
         Text(on ? "\(title)  ✓" : title)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .font(.system(size: 8, weight: .bold, design: .monospaced))
             .foregroundStyle(on ? .black : SSLMetal.ink)
-            .lineLimit(2)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(on ? SSLMetal.amber : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 3))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
+            .background(on ? SSLMetal.amber : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
     }
 
     private var grain: some View {

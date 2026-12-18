@@ -278,6 +278,52 @@ struct StudioDeck: View {
                         }
                         .help(item.label)
                     }
+                    // Upload / Section / tools moved up from the freezing signature bar.
+                    Menu {
+                        Button("Split to Tracks") { store.sync.explodePattern() }
+                        Button("Intro / Hook / Verse") { store.sync.buildSections() }
+                        Divider()
+                        Button("Mute Drop") { store.sync.applyTransition("Mute Drop") }
+                        Button("Tape Stop") { store.sync.applyTransition("Tape Stop") }
+                        Button("Half-Time") { store.sync.applyTransition("Half-Time") }
+                        Button("Filter Sweep") { store.sync.applyTransition("Filter Sweep") }
+                        Divider()
+                        Button("Auto-Duck 808") { store.sync.autoDuck808() }
+                        Button("Freeze") { store.sync.freezeSelected() }
+                        Button("Stem Split") { store.sync.splitStems() }
+                        Button(store.sync.ghostNotes ? "Hide Ghost Notes" : "Show Ghost Notes") {
+                            store.sync.ghostNotes.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color.coachAmber)
+                            .frame(width: 28, height: 28)
+                            .background(Color.coachAmber.opacity(0.16), in: Circle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Arrangement tools")
+                    HardwareClick {
+                        store.importingArrangement = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 28, height: 28)
+                            .background(Color.coachMint, in: Circle())
+                    }
+                    .help("Upload audio onto the arrangement")
+                    HardwareClick {
+                        store.addSongSection(at: Int(store.playhead.rounded()), bars: 8)
+                    } label: {
+                        Image(systemName: "rectangle.split.3x1")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(width: 28, height: 28)
+                            .background(Color.coachAmber, in: Circle())
+                    }
+                    .help("Add section at the playhead")
                     SessionPeakBar(full: true, onClear: { store.clearClips() })
                     Spacer(minLength: 4)
                     HardwareClick { showRMXSounds.toggle() } label: {
@@ -511,14 +557,14 @@ struct StudioDeck: View {
         .background(Color.coachInset)
     }
 
-    /// Tools under the page icons — keeps arrangement surface taller.
+    /// Compact track/grid/zoom row under the page icons. Upload / Section / ☰ live in the top chrome.
     private var studioMenu: some View {
         HStack(spacing: 6) {
             PressClick { showTrackRail.toggle() } label: {
                 Image(systemName: showTrackRail ? "sidebar.left" : "sidebar.right")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(showTrackRail ? Color.coachAmber : .white.opacity(0.8))
-                    .frame(width: 30, height: 28)
+                    .frame(width: 26, height: 24)
                     .background((showTrackRail ? Color.coachAmber : Color.white).opacity(showTrackRail ? 0.16 : 0.08), in: Capsule())
             }
             .help("Tracks list")
@@ -526,7 +572,7 @@ struct StudioDeck: View {
             arrangementZoomControls
             Spacer(minLength: 0)
         }
-        .frame(height: 34)
+        .frame(height: 28)
         .contentShape(Rectangle())
     }
 
@@ -823,10 +869,8 @@ struct StudioDeck: View {
         VStack(spacing: 0) {
             // Toolbar chrome — never under file-drop / lane overlays.
             VStack(spacing: 0) {
-                ArrangementSignatureBar(onUpload: {
-                    // Root ContentView owns the fileImporter — avoids menu/sheet dismiss races.
-                    store.importingArrangement = true
-                })
+                // Section chips only — Upload / Section / tools moved to studioMenu above.
+                ArrangementSignatureBar()
                 if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
                     clipActionBar(track: hit.0, clip: hit.1)
                         .padding(.horizontal, 8)
@@ -835,7 +879,6 @@ struct StudioDeck: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .coachChromeLayer()
 
             ScrollView(.vertical, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 0) {
@@ -927,7 +970,8 @@ struct StudioDeck: View {
                     }
                 }
             }
-            .scrollDisabled(store.arrangeTool == .lasso || store.controlHeld)
+            // Only lasso owns the surface — never freeze tracks/timeline on a stuck fader grab.
+            .scrollDisabled(store.arrangeTool == .lasso)
             .contentMargins(0, for: .scrollContent)
         }
         .background(Color(red: 13/255, green: 17/255, blue: 26/255))
@@ -936,6 +980,16 @@ struct StudioDeck: View {
                 dropPreviewCard
                     .allowsHitTesting(false)
             }
+        }
+        .onAppear {
+            store.releaseControl()
+            showTrackRail = true
+        }
+        .onChange(of: store.subview) { _, _ in
+            store.releaseControl()
+        }
+        .onDisappear {
+            store.releaseControl()
         }
     }
 
@@ -1172,12 +1226,13 @@ struct StudioDeck: View {
                         }
                     }
                 }
-                .allowsHitTesting(false)
             }
             cycleShade
             LivePlayheadLine(barWidth: barWidth, scrub: scrubBar, limit: laneWidth)
                 .shadow(color: Color(red: 0/255, green: 191/255, blue: 222/255).opacity(0.8), radius: 4)
         }
+        // Paint-only — never steal track / clip / ruler clicks.
+        .allowsHitTesting(false)
     }
 
     private var barSheet: some View {
@@ -1263,14 +1318,16 @@ struct StudioDeck: View {
             .frame(width: laneWidth, alignment: .leading)
             .contentShape(Rectangle())
             // DragGesture(minimumDistance: 0) also parks the playhead on a Logic-style click.
-            .gesture(playheadDrag)
+            .highPriorityGesture(playheadDrag)
             .overlay(alignment: .trailing) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(Color.coachAmber)
-                    .frame(width: 12, height: rowHeight - 18)
-                    .padding(.trailing, 2)
+                    .frame(width: 14, height: rowHeight - 16)
+                    .padding(.trailing, 1)
+                    .contentShape(Rectangle())
                     .help("Drag to add or remove bars")
                     .highPriorityGesture(barLengthDrag)
+                    .coachButtonLayer(2_000)
             }
         }
         .frame(width: laneWidth, height: rowHeight, alignment: .topLeading)
@@ -1279,8 +1336,9 @@ struct StudioDeck: View {
     }
 
     private var barLengthDrag: some Gesture {
-        DragGesture(minimumDistance: 2, coordinateSpace: .named("arrangeViewport"))
+        DragGesture(minimumDistance: 1, coordinateSpace: .named("arrangeViewport"))
             .onChanged { value in
+                store.releaseControl()
                 if barDragStart == nil {
                     barDragStart = store.songBars
                     store.remember()
@@ -1419,8 +1477,9 @@ struct StudioDeck: View {
     }
 
     private var playheadDrag: some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
+                store.releaseControl()
                 // Update playhead only — resumeArrangement on every tick stalls the drag.
                 let target = bar(at: value.location.x)
                 scrubBar = target
@@ -1562,8 +1621,12 @@ struct StudioDeck: View {
                 .padding(.trailing, 4)
             }
         }
-        .onTapGesture(count: 2) { openTrackEditor(track) }
+        .onTapGesture(count: 2) {
+            store.releaseControl()
+            openTrackEditor(track)
+        }
         .onTapGesture {
+            store.releaseControl()
             store.selectedClipId = nil
             store.pickTrack(track.id)
         }
@@ -1743,8 +1806,14 @@ struct StudioDeck: View {
             .contentShape(Rectangle())
             .coordinateSpace(name: "lane-\(track.id)")
             .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.1) : (store.selectedTrackId == track.id ? Color.white.opacity(0.08) : Color.clear))
-            .onTapGesture(count: 2) { openTrackEditor(track) }
-            .onTapGesture { store.pickTrack(track.id) }
+            .onTapGesture(count: 2) {
+                store.releaseControl()
+                openTrackEditor(track)
+            }
+            .onTapGesture {
+                store.releaseControl()
+                store.pickTrack(track.id)
+            }
             .contextMenu {
                 Button("Edit") { store.noteEditTrackID = track.id }
                 Button("Open Mini Editor") { openTrackEditor(track) }

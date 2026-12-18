@@ -401,8 +401,9 @@ struct LivePlayheadLine: View {
                 .frame(width: lineWidth, height: height)
                 .frame(maxHeight: height == nil ? .infinity : nil, alignment: .top)
                 .offset(x: x)
-                .allowsHitTesting(false)
         }
+        // Entire clock must pass clicks — otherwise tracks/timeline never receive hits.
+        .allowsHitTesting(false)
     }
 }
 

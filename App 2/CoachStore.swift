@@ -2,6 +2,12 @@ import AVFoundation
 import Combine
 import Foundation
 import Observation
+#if canImport(AppKit)
+import AppKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct PadSeqHit: Equatable {
     var on: Bool = false
@@ -3357,38 +3363,36 @@ final class CoachStore {
             runFourBarCount()
             return
         }
-        // Logic-style: arm selected track (or keep an already-armed track), then record from the playhead.
+        // Logic-style: arm selected/armed track, count in from the playhead, then punch.
         refreshCaptureInputs()
         var track = recordTarget() ?? externalRecordTrack()
-        if track == nil, let selected = tracks.first(where: { $0.id == selectedTrackId && $0.id != "trk-master" }) {
-            track = selected
+        if track == nil || track?.id == "trk-master" {
+            track = tracks.first(where: { $0.id == selectedTrackId && $0.id != "trk-master" })
+                ?? tracks.first(where: { $0.kind == .vocal })
+                ?? tracks.first(where: { $0.id != "trk-master" })
+        }
+        if track == nil {
+            addTrack(kind: .vocal, stereo: false)
+            track = tracks.first(where: { $0.kind == .vocal })
         }
         guard let track else {
             flash("Select a track, then press Record (R)")
             return
         }
-        if track.kind == .instrument && isExternalInstrument(track) {
-            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
-                flash("Plug in a mic or interface to record this instrument track")
-                return
-            }
-            recordMode = captureKind == "Interface" ? "instrument" : "vocal"
-        } else if track.kind == .vocal {
-            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
-                flash("No microphone is available — pick an input in the top bar")
-                return
-            }
-            recordMode = "vocal"
-        } else if track.id == "trk-piano" || pianoFull {
+        for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
+        selectedTrackId = track.id
+        recordTrackId = track.id
+
+        if track.id == "trk-piano" {
             ensurePianoTrack()
             armEasyLoop()
             recordMode = "piano"
-            recordTrackId = "trk-piano"
             isRecording = true
             monitorOn = false
             runFourBarCount()
             return
-        } else if track.id == "trk-rmpad" || track.id.hasPrefix("trk-pad-") || padFull {
+        }
+        if track.id == "trk-rmpad" || track.id.hasPrefix("trk-pad-") {
             ensurePadTracks()
             armEasyLoop()
             recordMode = "pads"
@@ -3397,33 +3401,31 @@ final class CoachStore {
             monitorOn = false
             runFourBarCount()
             return
-        } else {
-            // Default audio punch on the selected arrangement track.
-            guard captureKind == "Interface" || captureKind == "Earphones" || captureKind == "Computer" else {
-                flash("Pick an input, arm the track, then press Record")
-                return
-            }
-            recordMode = track.kind == .instrument ? "instrument" : "vocal"
         }
-        for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
-        selectedTrackId = track.id
-        recordTrackId = track.id
+
+        if track.kind == .instrument && (isExternalInstrument(track) || captureKind == "Interface") {
+            recordMode = "instrument"
+        } else {
+            recordMode = "vocal"
+        }
+        // Light the record button immediately (Logic-style armed + transport Record).
+        isRecording = true
+        monitorOn = true
         if selectedCaptureID.isEmpty == false {
             audio.preferCapture(selectedCaptureID)
         }
-        requestMic { [weak self] ok in
+        ensureMicAccess { [weak self] ok in
             guard let self else { return }
             guard ok else {
-                self.flash("Mic access is off")
+                self.isRecording = false
+                self.monitorOn = false
+                self.flash("Microphone access is off — enable it in System Settings → Privacy & Security → Microphone")
+                self.openMicrophonePrivacySettings()
                 return
             }
             self.refreshCaptureInputs()
-            guard self.inputAccepted(for: self.recordMode) || self.captureKind == "Computer" else {
-                let needsInterface = self.recordMode == "instrument"
-                self.flash(needsInterface
-                    ? "Plug in an interface to record piano, guitar, or another instrument"
-                    : "No microphone is available — choose an input")
-                return
+            if self.captureKind == "None", let first = self.captureInputs.first {
+                self.useCaptureInput(first.id)
             }
             self.runFourBarCount()
         }
@@ -3443,12 +3445,13 @@ final class CoachStore {
         countingIn = true
         countIn = 1
         countInBar = 1
-        let parked = playhead
-        let origin = recordMode == "piano" ? parked : (loopOn ? loopStart : 1)
+        isRecording = true
+        let parked = max(1, playhead)
+        // Count-in stays on the parked bar (or loop start). Never jump to bar 1.
+        let origin = loopOn ? loopStart : parked
         playhead = origin
         if recordMode == "pads" || recordMode == "piano" {
             playingBeatId = "arrangement"
-            isRecording = true
         }
         let gain = max(clickGain, 0.45)
         audio.setClick(on: true, gain: gain, bpm: bpm, playhead: origin, playing: true)
@@ -3470,17 +3473,14 @@ final class CoachStore {
             self.countIn = 0
             self.countInBar = 0
             self.countingIn = false
-            if self.recordMode == "piano" {
-                self.playhead = parked
-            } else {
-                self.playhead = self.loopOn ? self.loopStart : 1
-            }
+            // Punch from the parked playhead (or loop start when cycling).
+            self.playhead = self.loopOn ? self.loopStart : parked
             if self.recordMode == "pads" {
                 self.beginPadRecording()
             } else if self.recordMode == "piano" {
                 self.beginPianoRecording()
             } else {
-                self.audio.setClick(on: self.clickOn, gain: self.clickGain, bpm: self.bpm, playhead: 1, playing: false)
+                self.audio.setClick(on: self.clickOn, gain: self.clickGain, bpm: self.bpm, playhead: self.playhead, playing: false)
                 self.beginRecording()
             }
         }
@@ -3922,21 +3922,33 @@ final class CoachStore {
     }
 
     private func beginRecording() {
-        let mode = recordMode == "instrument" ? "instrument" : "vocal"
-        guard let track = tracks.first(where: { $0.id == recordTrackId }) ?? externalRecordTrack() else {
-            flash(mode == "instrument" ? "Arm an instrument track" : "Arm a vocal track")
+        var mode = recordMode == "instrument" ? "instrument" : "vocal"
+        guard var track = tracks.first(where: { $0.id == recordTrackId })
+            ?? recordTarget()
+            ?? externalRecordTrack()
+            ?? tracks.first(where: { $0.kind == .vocal })
+            ?? tracks.first(where: { $0.id != "trk-master" })
+        else {
+            isRecording = false
+            monitorOn = false
+            flash("Select a track, then press Record")
             return
         }
-        if mode == "instrument", isExternalInstrument(track) == false {
-            flash("Arm an instrument track")
-            return
-        }
-        if mode == "vocal", track.kind != .vocal {
-            flash("Arm a vocal track with earphones or an interface")
-            return
+        // Any arrangement lane can take a mic punch — map mode to the lane kind.
+        if track.kind == .instrument {
+            mode = "instrument"
+        } else if track.kind == .vocal {
+            mode = "vocal"
+        } else if track.id == "trk-master" {
+            if let vocal = tracks.first(where: { $0.kind == .vocal }) {
+                track = vocal
+                mode = "vocal"
+            }
         }
         recordTrackId = track.id
         recordMode = mode
+        for index in tracks.indices { tracks[index].arm = tracks[index].id == track.id }
+        selectedTrackId = track.id
         // Logic-style: punch from the current playhead (or loop start when looping).
         let origin = loopOn ? loopStart : max(1, playhead)
         playhead = origin
@@ -3948,28 +3960,28 @@ final class CoachStore {
         if selectedCaptureID.isEmpty == false {
             audio.preferCapture(selectedCaptureID)
         }
-        requestMic { [weak self] ok in
+        ensureMicAccess { [weak self] ok in
             guard let self else { return }
             guard ok else {
-                self.flash("Mic access is off")
-                return
-            }
-            guard self.inputAccepted(for: mode) else {
-                self.flash(mode == "instrument"
-                    ? "Plug in an interface to record the instrument"
-                    : "The computer microphone is not available")
+                self.isRecording = false
+                self.monitorOn = false
+                self.flash("Microphone access is off — enable it in System Settings")
+                self.openMicrophonePrivacySettings()
                 return
             }
             do {
                 try self.audio.startWriter(url: url, tuned: mode == "vocal" && self.tuneOn && self.tuneTargetArmed)
                 self.isRecording = true
                 self.monitorOn = true
+                self.startArrangement(allowEmpty: true)
                 self.refreshClock()
                 self.flash(mode == "vocal"
                     ? "Recording vocals onto \(track.name). Hit record again to stop."
-                    : "Recording the instrument onto \(track.name). Hit record again to stop.")
+                    : "Recording onto \(track.name). Hit record again to stop.")
             } catch {
-                self.flash("The input didn't open. Check the earphones or interface.")
+                self.isRecording = false
+                self.monitorOn = false
+                self.flash("The input didn't open. Check the earphones or interface, or enable Microphone access.")
             }
         }
     }
@@ -4637,9 +4649,42 @@ final class CoachStore {
     }
 
     private func requestMic(_ done: @escaping (Bool) -> Void) {
-        AVAudioApplication.requestRecordPermission { ok in
-            Task { @MainActor in done(ok) }
+        ensureMicAccess(done)
+    }
+
+    /// Shared mic gate — honors already-authorized / denied status without hanging.
+    private func ensureMicAccess(_ done: @escaping (Bool) -> Void) {
+        #if os(macOS) || os(iOS)
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        switch status {
+        case .authorized:
+            done(true)
+        case .denied, .restricted:
+            done(false)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                Task { @MainActor in done(ok) }
+            }
+        @unknown default:
+            AVAudioApplication.requestRecordPermission { ok in
+                Task { @MainActor in done(ok) }
+            }
         }
+        #else
+        done(true)
+        #endif
+    }
+
+    private func openMicrophonePrivacySettings() {
+        #if os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+            NSWorkspace.shared.open(url)
+        }
+        #elseif os(iOS)
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+        #endif
     }
 
     private func seed() {

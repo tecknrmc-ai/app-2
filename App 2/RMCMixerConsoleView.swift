@@ -174,145 +174,37 @@ struct RMCMixerConsoleView: View {
     }
 }
 
-/// Additive arrangement tools. Existing timeline, clips, and track headers stay in place.
+/// Section chips only. Upload / Section / tools live in `StudioDeck.studioMenu`
+/// so this bar cannot freeze or cover the timeline with overlays.
 struct ArrangementSignatureBar: View {
     @Environment(CoachStore.self) private var store
     var onUpload: () -> Void = {}
-    @State private var menuOpen = false
-    @State private var hoverTitle: String?
-    @State private var hoverDetail: String?
 
     var body: some View {
         let sync = store.sync
-        return HStack(spacing: 8) {
-            HardwareClick {
-                menuOpen.toggle()
-                hoverTitle = nil
-                hoverDetail = nil
-            } label: {
-                Image(systemName: "line.3.horizontal.circle")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(RMCTheme.amber)
-                    .frame(width: 28, height: 28)
-                    .background(RMCTheme.amber.opacity(menuOpen ? 0.28 : 0.14), in: Circle())
-            }
-            .help("Arrangement tools: sections, stems, transitions, ghost notes.")
-            // Single Upload/Add control — root fileImporter; avoids duplicate pickers.
-            Menu {
-                Button("Upload Audio File", systemImage: "square.and.arrow.up") {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onUpload() }
+        return HStack(spacing: 6) {
+            if sync.sections.isEmpty {
+                Text("SECTIONS")
+                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.35))
+            } else {
+                ForEach(sync.sections) { section in
+                    Text("\(section.name) · \(Int(section.lengthBars))")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(RMCTheme.violet.opacity(0.25), in: Capsule())
+                        .help("\(section.name) · bar \(Int(section.startBar)) · \(section.transition)")
                 }
-                Divider()
-                Button("Instrument · Mono") { store.addTrack(kind: .instrument, stereo: false) }
-                Button("Instrument · Stereo") { store.addTrack(kind: .instrument, stereo: true) }
-                Button("Vocal · Mono") { store.addTrack(kind: .vocal, stereo: false) }
-                Button("Vocal · Stereo") { store.addTrack(kind: .vocal, stereo: true) }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("Upload")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                    Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Color.coachMint, in: Capsule())
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .coachButtonLayer(10_000)
-            .help("Upload audio or add a track.")
-            HardwareClick {
-                store.addSongSection(at: Int(store.playhead.rounded()), bars: 8)
-            } label: {
-                Text("Section")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 8)
-                    .frame(height: 28)
-                    .background(Color.coachAmber, in: Capsule())
-            }
-            .help("Labels the bars at the playhead. Tap a label to rename it, change its length, or pick a color.")
-            ForEach(sync.sections) { section in
-                Text("\(section.name) · \(section.transition)")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(RMCTheme.violet.opacity(0.25), in: Capsule())
-                    .allowsHitTesting(false)
-                    .help(sectionExplanation(section))
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color(red: 22/255, green: 28/255, blue: 38/255).opacity(0.7))
-        .overlay(Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1), alignment: .bottom)
-        .overlay(alignment: .topLeading) {
-            if menuOpen {
-                arrangementDropdown(sync)
-                    .padding(.top, 36)
-                    .padding(.leading, 8)
-                    .coachButtonLayer(10_500)
-            }
-        }
-        .coachChromeLayer()
-        .zIndex(menuOpen ? 40 : 1)
-    }
-
-    private func sectionExplanation(_ section: ArrangementSection) -> String {
-        "\(section.name) starts at bar \(Int(section.startBar)), lasts \(Int(section.lengthBars)) bars, and uses \(section.transition) to move into the next section."
-    }
-
-    private func arrangementDropdown(_ sync: DAWSyncCoordinator) -> some View {
-        let rows: [(String, String, () -> Void)] = [
-            ("Split to Tracks", "Copies the selected drum pattern onto separate kick, 808, snare, rim, hat, and other pad tracks.", { sync.explodePattern() }),
-            ("Intro / Hook / Verse", "Builds Intro, Verse, and Hook sections and marks the transition used to enter each one.", { sync.buildSections() }),
-            ("Mute Drop", "Mutes the selected track so the next drop cuts out cleanly.", { sync.applyTransition("Mute Drop") }),
-            ("Tape Stop", "Slows the selected track like a tape machine stopping, for a transition.", { sync.applyTransition("Tape Stop") }),
-            ("Half-Time", "Plays the selected track at half speed for a half-time section.", { sync.applyTransition("Half-Time") }),
-            ("Filter Sweep", "Sweeps the selected track filter as a transition into the next section.", { sync.applyTransition("Filter Sweep") }),
-            ("Auto-Duck 808", "Ducks the 808 whenever the kick hits so the low end stays clear.", { sync.autoDuck808() }),
-            ("Freeze", "Freezes or unfreezes the selected stem so it plays back without live processing.", { sync.freezeSelected() }),
-            ("Stem Split", "Queues a split of the mix into drums, bass, melody, and vocals.", { sync.splitStems() }),
-            (sync.ghostNotes ? "Hide Ghost Notes" : "Show Ghost Notes", "Shows or hides faint reference notes behind MIDI clips.", { sync.ghostNotes.toggle() })
-        ]
-        return VStack(alignment: .leading, spacing: 2) {
-            ForEach(rows, id: \.0) { row in
-                Button {
-                    row.2()
-                    menuOpen = false
-                    hoverTitle = nil
-                    hoverDetail = nil
-                } label: {
-                    Text(row.0)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(hoverTitle == row.0 ? Color.white.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(row.1)
-                .onHover { inside in
-                    if inside {
-                        hoverTitle = row.0
-                        hoverDetail = row.1
-                    } else if hoverTitle == row.0 {
-                        hoverTitle = nil
-                        hoverDetail = nil
-                    }
-                }
-            }
-        }
-        .padding(6)
-        .frame(maxWidth: 280, alignment: .leading)
-        .background(Color.black.opacity(0.92), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(RMCTheme.amber.opacity(0.35), lineWidth: 1))
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+        .background(Color(red: 22/255, green: 28/255, blue: 38/255).opacity(0.55))
+        .overlay(Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1), alignment: .bottom)
+        .allowsHitTesting(false)
     }
 }
 
