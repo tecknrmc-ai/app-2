@@ -301,7 +301,7 @@ struct LaunchFlow: View {
     }
 
     private var launchMenu: some View {
-        StartupHub()
+        StartupMenuView()
     }
 
 struct StartupHub: View {
