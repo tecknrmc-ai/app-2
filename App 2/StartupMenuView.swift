@@ -66,33 +66,40 @@ struct StartupMenuView: View {
     var body: some View {
         GeometryReader { geo in
             let narrow = geo.size.width < 900
-            let titleSize: CGFloat = narrow ? 26 : 34
+            let phone = geo.size.width < 520
+            let titleSize: CGFloat = phone ? 20 : (narrow ? 26 : 34)
             VStack(spacing: 0) {
                 StartupTopNavBar(
                     bpm: tempo,
                     timeSignature: timeSignature,
                     musicalKey: selectedKey,
+                    compact: phone,
                     onTutorials: { showToast("Tutorials panel is on the left") },
                     onNews: { showToast("Guide tips are on the right") }
                 )
+                .frame(maxWidth: .infinity)
+                .clipped()
 
                 Group {
                     if narrow {
                         // Phone / compact: one scroll column — no fixed side rails that overflow.
                         ScrollView(.vertical, showsIndicators: true) {
-                            VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: phone ? 12 : 14) {
                                 workspaceTabs
-                                brandTitle(size: titleSize)
-                                tabContent
-                                StartupLeftSidebar(tutorials: tutorials)
-                                    .frame(maxWidth: .infinity)
-                                StartupRightSidebar(tips: tips)
-                                    .frame(maxWidth: .infinity)
+                                brandTitle(size: titleSize, phone: phone)
+                                tabContent(phone: phone, contentWidth: max(0, geo.size.width - 24))
+                                if !phone {
+                                    StartupLeftSidebar(tutorials: tutorials)
+                                        .frame(maxWidth: .infinity)
+                                    StartupRightSidebar(tips: tips)
+                                        .frame(maxWidth: .infinity)
+                                }
                                 statusChip
                             }
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, phone ? 10 : 12)
+                            .padding(.bottom, 8)
+                            .frame(width: max(0, geo.size.width), alignment: .leading)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(RMPADTheme.bgDeep)
@@ -106,8 +113,8 @@ struct StartupMenuView: View {
                             ScrollView(.vertical, showsIndicators: false) {
                                 VStack(alignment: .leading, spacing: 18) {
                                     workspaceTabs
-                                    brandTitle(size: titleSize)
-                                    tabContent
+                                    brandTitle(size: titleSize, phone: false)
+                                    tabContent(phone: false, contentWidth: max(0, geo.size.width * 0.6))
                                     statusChip
                                 }
                                 .padding(20)
@@ -124,16 +131,18 @@ struct StartupMenuView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-
-                Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1)
-                StartupBottomStatusBar()
             }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1)
+                    StartupBottomStatusBar(compact: phone)
+                }
+                .background(Color(red: 0.045, green: 0.055, blue: 0.072))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RMPADTheme.bgDeep)
-        .clipped()
+        .background(RMPADTheme.bgDeep.ignoresSafeArea())
         .onAppear {
             if projectName.isEmpty || projectName == "Untitled Project" {
                 projectName = store.songTitle.isEmpty ? "Untitled Project" : store.songTitle
@@ -158,34 +167,49 @@ struct StartupMenuView: View {
         }
     }
 
-    private func brandTitle(size: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            Text("RMC136C")
-                .font(.system(size: size, weight: .black, design: .rounded))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [.white, Color(white: 0.78)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-            Text("Audio")
-                .font(.system(size: size, weight: .black, design: .rounded))
-                .foregroundStyle(RMPADTheme.titleAmberGradient)
-                .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10)
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
+    private func brandTitle(size: CGFloat, phone: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: phone ? 6 : 8) {
+                brandRMC(size: size)
+                brandAudio(size: size)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                brandRMC(size: size * 0.92)
+                brandAudio(size: size * 0.92)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func brandRMC(size: CGFloat) -> some View {
+        Text("RMC136C")
+            .font(.system(size: size, weight: .black, design: .rounded))
+            .foregroundStyle(
+                LinearGradient(
+                    colors: [.white, Color(white: 0.78)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+    }
+
+    private func brandAudio(size: CGFloat) -> some View {
+        Text("Audio")
+            .font(.system(size: size, weight: .black, design: .rounded))
+            .foregroundStyle(RMPADTheme.titleAmberGradient)
+            .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
     }
 
     @ViewBuilder
-    private var tabContent: some View {
+    private func tabContent(phone: Bool, contentWidth: CGFloat) -> some View {
         switch selectedTab {
         case .newProject:
-            newProjectCard
-            soundBankSection
+            newProjectCard(phone: phone)
+            soundBankSection(phone: phone, contentWidth: contentWidth)
         case .openProject:
             projectListCard(title: "OPEN PROJECT", empty: "Saved projects show up here.") {
                 ForEach(store.projects) { project in
@@ -234,8 +258,8 @@ struct StartupMenuView: View {
         }
     }
 
-    private var newProjectCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func newProjectCard(phone: Bool) -> some View {
+        VStack(alignment: .leading, spacing: phone ? 12 : 14) {
             Text("NEW PROJECT")
                 .font(.system(size: 11.5, weight: .heavy))
                 .tracking(0.8)
@@ -297,60 +321,47 @@ struct StartupMenuView: View {
                     .foregroundStyle(.white.opacity(0.42))
             }
 
-            HStack(spacing: 10) {
-                Menu {
-                    ForEach(keys, id: \.self) { key in
-                        Button(key) { selectedKey = key }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(keys, id: \.self) { key in
+                            Button(key) { selectedKey = key }
+                        }
+                    } label: {
+                        StartupBadgePill(label: "Key:", value: selectedKey, showChevron: true)
                     }
-                } label: {
-                    StartupBadgePill(label: "Key:", value: selectedKey, showChevron: true)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                    .menuStyle(.borderlessButton)
 
-                Button { timeSignature = timeSignature == "4/4" ? "3/4" : "4/4" } label: {
-                    StartupBadgePill(label: "Time Signature:", value: timeSignature, showChevron: false)
-                }
-                .buttonStyle(.plain)
+                    Button { timeSignature = timeSignature == "4/4" ? "3/4" : "4/4" } label: {
+                        StartupBadgePill(label: "Time Signature:", value: timeSignature, showChevron: false)
+                    }
+                    .buttonStyle(.plain)
 
-                StartupBadgePill(label: "Sample Rate:", value: sampleRate, showChevron: false)
-                StartupBadgePill(label: "Format:", value: bitFormat, showChevron: false)
-                Spacer(minLength: 0)
+                    StartupBadgePill(label: "Sample Rate:", value: sampleRate, showChevron: false)
+                    StartupBadgePill(label: "Format:", value: bitFormat, showChevron: false)
+                }
             }
 
-            HStack(spacing: 12) {
-                Button(action: launchBlank) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "plus.circle").font(.system(size: 14, weight: .semibold))
-                        Text("Create Blank Project").font(.system(size: 13.5, weight: .bold))
+            Group {
+                if phone {
+                    VStack(spacing: 10) {
+                        blankProjectButton
+                            .frame(maxWidth: .infinity)
+                        openProjectButton
+                            .frame(maxWidth: .infinity)
                     }
-                    .foregroundStyle(.black.opacity(0.9))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(RMPADTheme.amberGradient)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10, y: 2)
-                }
-                .buttonStyle(.plain)
-
-                Button { selectedTab = .openProject } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "folder").font(.system(size: 13, weight: .semibold))
-                        Text("Open Project...").font(.system(size: 13.5, weight: .semibold))
+                } else {
+                    HStack(spacing: 12) {
+                        blankProjectButton
+                        openProjectButton
+                        Spacer(minLength: 0)
                     }
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.08))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
             }
             .padding(.top, 2)
         }
-        .padding(18)
+        .padding(phone ? 14 : 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12)
                 .fill(RMPADTheme.bgPanel)
@@ -369,17 +380,66 @@ struct StartupMenuView: View {
         )
     }
 
-    private var soundBankSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("RMC136c Sound Bank and Kits")
-                .font(.system(size: 13.5, weight: .bold))
+    private var blankProjectButton: some View {
+        Button(action: launchBlank) {
+            HStack(spacing: 7) {
+                Image(systemName: "plus.circle").font(.system(size: 14, weight: .semibold))
+                Text("Create Blank Project")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(.black.opacity(0.9))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RMPADTheme.amberGradient)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var openProjectButton: some View {
+        Button { selectedTab = .openProject } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "folder").font(.system(size: 13, weight: .semibold))
+                Text("Open Project...")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(.white.opacity(0.9))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.08))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func soundBankSection(phone: Bool, contentWidth: CGFloat) -> some View {
+        let cardWidth: CGFloat = phone
+            ? min(260, max(220, contentWidth - 8))
+            : 280
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(phone ? "Bank and Kits" : "RMC136c Sound Bank and Kits")
+                .font(.system(size: phone ? 13 : 13.5, weight: .bold))
                 .foregroundStyle(RMPADTheme.amber)
-            HStack(spacing: 14) {
-                ForEach(soundPacks) { pack in
-                    StartupSoundPackCard(pack: pack) { action in
-                        showToast("\(action): \(pack.subtitle) \(pack.title)")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(soundPacks) { pack in
+                        StartupSoundPackCard(pack: pack, compact: phone) { action in
+                            showToast("\(action): \(pack.subtitle) \(pack.title)")
+                        }
+                        .frame(width: cardWidth)
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
         .padding(.top, 4)
@@ -487,10 +547,85 @@ struct StartupTopNavBar: View {
     let bpm: Double
     let timeSignature: String
     let musicalKey: String
+    var compact: Bool = false
     var onTutorials: () -> Void = {}
     var onNews: () -> Void = {}
 
     var body: some View {
+        Group {
+            if compact {
+                compactBar
+            } else {
+                fullBar
+            }
+        }
+        .background(Color(red: 0.045, green: 0.055, blue: 0.072))
+        .overlay(Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1), alignment: .bottom)
+    }
+
+    private var compactBar: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(RMPADTheme.amber)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: RMPADTheme.amber, radius: 4)
+                Text("RMPAD")
+                    .font(.system(size: 13, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .layoutPriority(2)
+
+            Text("\(Int(bpm)) BPM")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .layoutPriority(0)
+
+            Spacer(minLength: 2)
+
+            HStack(spacing: 1.5) {
+                ForEach(0..<6, id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(idx < 3 ? RMPADTheme.green : (idx < 5 ? RMPADTheme.amber : RMPADTheme.redAccent.opacity(0.45)))
+                        .frame(width: 2, height: 8)
+                }
+            }
+            .layoutPriority(1)
+
+            Button(action: onTutorials) {
+                Image(systemName: "book.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black.opacity(0.9))
+                    .frame(width: 26, height: 26)
+                    .background(RMPADTheme.amberGradient, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(2)
+
+            Button(action: onNews) {
+                Image(systemName: "newspaper.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black.opacity(0.9))
+                    .frame(width: 26, height: 26)
+                    .background(RMPADTheme.cyanGradient, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .layoutPriority(2)
+
+            Image(systemName: "gearshape")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .layoutPriority(2)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+    }
+
+    private var fullBar: some View {
         HStack(spacing: 14) {
             HStack(spacing: 8) {
                 Circle()
@@ -505,9 +640,12 @@ struct StartupTopNavBar: View {
                 Text("Ramped Studio • Next-Gen Pad Hub")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
                 Text("\(String(format: "%.1f", bpm)) BPM • 48 kHz / 24-Bit • \(timeSignature) • \(musicalKey)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
             HStack(spacing: 2) {
                 ForEach(0..<14, id: \.self) { idx in
@@ -522,7 +660,7 @@ struct StartupTopNavBar: View {
                 .foregroundStyle(.white.opacity(0.55))
             HStack(spacing: 4) {
                 Image(systemName: "speaker.wave.2.fill").font(.system(size: 10))
-                Text("Audio Driver: CoreAudio").font(.system(size: 10, weight: .medium))
+                Text("Audio").font(.system(size: 10, weight: .medium))
             }
             .foregroundStyle(.white.opacity(0.55))
             Spacer(minLength: 0)
@@ -547,8 +685,6 @@ struct StartupTopNavBar: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 50)
-        .background(Color(red: 0.045, green: 0.055, blue: 0.072))
-        .overlay(Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1), alignment: .bottom)
     }
 }
 
@@ -734,6 +870,7 @@ struct StartupTempoRulerSlider: View {
 
 struct StartupSoundPackCard: View {
     let pack: StartupSoundPack
+    var compact: Bool = false
     let onAction: (String) -> Void
 
     var body: some View {
@@ -759,41 +896,49 @@ struct StartupSoundPackCard: View {
                 startRadius: 8,
                 endRadius: 130
             )
-            VStack(spacing: 10) {
+            VStack(spacing: compact ? 8 : 10) {
                 HStack(spacing: 3) {
-                    ForEach(0..<28, id: \.self) { i in
-                        let h = CGFloat(6 + abs(sin(Double(i) * 0.7)) * 22)
+                    ForEach(0..<(compact ? 20 : 28), id: \.self) { i in
+                        let h = CGFloat(6 + abs(sin(Double(i) * 0.7)) * (compact ? 16 : 22))
                         RoundedRectangle(cornerRadius: 2)
                             .fill(pack.waveformColors[i % pack.waveformColors.count].opacity(0.75))
                             .frame(width: 2.5, height: h)
                     }
                 }
-                .padding(.top, 18)
+                .padding(.top, compact ? 12 : 18)
                 VStack(spacing: 2) {
                     Text(pack.subtitle)
-                        .font(.system(size: 32, weight: .black, design: .rounded))
+                        .font(.system(size: compact ? 26 : 32, weight: .black, design: .rounded))
                         .foregroundStyle(LinearGradient(colors: [.white, Color(white: 0.65)], startPoint: .top, endPoint: .bottom))
                         .shadow(color: pack.primaryColor.opacity(0.6), radius: 8)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Text(pack.title)
-                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .font(.system(size: compact ? 18 : 22, weight: .black, design: .rounded))
                         .foregroundStyle(LinearGradient(colors: [pack.primaryColor, pack.secondaryColor], startPoint: .leading, endPoint: .trailing))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Text("— \(pack.tagline) —")
                         .font(.system(size: 8.5, weight: .bold))
                         .tracking(1.1)
                         .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 6) {
-                    StartupPackActionButton(icon: "folder", title: "Load Kit") { onAction("Loaded") }
-                    StartupPackActionButton(icon: "play.circle", title: "Preview Audio") { onAction("Previewing") }
-                    StartupPackActionButton(icon: "safari", title: "Explore Pack") { onAction("Exploring") }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        StartupPackActionButton(icon: "folder", title: "Load Kit") { onAction("Loaded") }
+                        StartupPackActionButton(icon: "play.circle", title: "Preview Audio") { onAction("Previewing") }
+                        StartupPackActionButton(icon: "safari", title: "Explore Pack") { onAction("Exploring") }
+                    }
+                    .padding(.horizontal, 10)
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 12)
+                .padding(.bottom, compact ? 10 : 12)
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 215)
+        .frame(height: compact ? 180 : 215)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(pack.primaryColor.opacity(0.28), lineWidth: 1))
     }
@@ -868,18 +1013,46 @@ struct StartupBadgePill: View {
 }
 
 struct StartupBottomStatusBar: View {
+    var compact: Bool = false
+
     var body: some View {
-        HStack(spacing: 16) {
-            Label("Disk Space: 37.8 GB", systemImage: "internaldrive")
-            Label("Buffer Size: 128 samples", systemImage: "arrow.left.arrow.right")
-            Spacer(minLength: 0)
-            Label("Connected MIDI Devices: 2", systemImage: "pianokeys")
-            Label("Audio Driver: CoreAudio", systemImage: "speaker.wave.2")
+        Group {
+            if compact {
+                HStack(spacing: 0) {
+                    statusChip(icon: "internaldrive", text: "37.8 GB")
+                        .frame(maxWidth: .infinity)
+                    statusChip(icon: "arrow.left.arrow.right", text: "128")
+                        .frame(maxWidth: .infinity)
+                    statusChip(icon: "pianokeys", text: "MIDI ×2")
+                        .frame(maxWidth: .infinity)
+                    statusChip(icon: "speaker.wave.2", text: "Audio")
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 8)
+            } else {
+                HStack(spacing: 16) {
+                    Label("Disk Space: 37.8 GB", systemImage: "internaldrive")
+                    Label("Buffer Size: 128 samples", systemImage: "arrow.left.arrow.right")
+                    Spacer(minLength: 0)
+                    Label("Connected MIDI Devices: 2", systemImage: "pianokeys")
+                    Label("Audio Driver: CoreAudio", systemImage: "speaker.wave.2")
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
+                .padding(.horizontal, 14)
+                .frame(height: 28)
+            }
         }
-        .font(.system(size: 10.5, weight: .medium))
-        .foregroundStyle(.white.opacity(0.55))
-        .padding(.horizontal, 14)
-        .frame(height: 28)
         .background(Color(red: 0.045, green: 0.055, blue: 0.072))
+    }
+
+    private func statusChip(icon: String, text: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(0.6))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .labelStyle(.titleAndIcon)
     }
 }
