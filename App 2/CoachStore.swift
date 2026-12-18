@@ -3442,45 +3442,52 @@ final class CoachStore {
         recordToken += 1
         let token = recordToken
         let bars = [1, 2, 4].contains(countInBars) ? countInBars : 1
+        let parked = max(1, playhead)
+        // Pre-roll: play `bars` ahead of the parked playhead, then punch exactly there.
+        let preRollStart = max(1, parked - Double(bars))
         countingIn = true
         countIn = 1
         countInBar = 1
         isRecording = true
-        let parked = max(1, playhead)
-        // Count-in stays on the parked bar (or loop start). Never jump to bar 1.
-        let origin = loopOn ? loopStart : parked
-        playhead = origin
-        if recordMode == "pads" || recordMode == "piano" {
-            playingBeatId = "arrangement"
-        }
-        let gain = max(clickGain, 0.45)
-        audio.setClick(on: true, gain: gain, bpm: bpm, playhead: origin, playing: true)
-        refreshClock()
-        let total = bars * 4
-        let startBeat = audio.clickQuarterIndex
-        countPunchBeat = startBeat + total
+        playhead = preRollStart
+        noteScanHead = preRollStart
         padHits.removeAll()
         pianoHits.removeAll()
+        let gain = max(clickGain, 0.45)
+        // Audible pre-roll: arrangement + click advance through the bars before punch-in.
+        playingBeatId = "arrangement"
+        startArrangement(allowEmpty: true)
+        audio.setClick(on: true, gain: gain, bpm: bpm, playhead: preRollStart, playing: true)
+        refreshClock()
+        countPunchBeat = audio.clickQuarterIndex + bars * 4
+        flash(bars == 4
+            ? "Count-in 4 bars — recording starts at bar \(Int(parked.rounded()))"
+            : "Count-in \(bars) bar\(bars == 1 ? "" : "s") — recording starts at the playhead")
         Task { @MainActor in
-            while self.audio.clickQuarterIndex < startBeat + total {
-                guard token == self.recordToken else { return }
+            // Wait until the playhead reaches the parked punch-in (or click quarters complete as backup).
+            let startBeat = self.audio.clickQuarterIndex
+            let totalQuarters = bars * 4
+            while token == self.recordToken {
                 let heard = max(0, self.audio.clickQuarterIndex - startBeat)
                 self.countIn = (heard % 4) + 1
-                self.countInBar = heard / 4 + 1
-                try? await Task.sleep(nanoseconds: 20_000_000)
+                self.countInBar = min(bars, heard / 4 + 1)
+                if self.playhead + 0.02 >= parked { break }
+                if heard >= totalQuarters { break }
+                try? await Task.sleep(nanoseconds: 16_000_000)
             }
             guard token == self.recordToken else { return }
             self.countIn = 0
             self.countInBar = 0
             self.countingIn = false
-            // Punch from the parked playhead (or loop start when cycling).
-            self.playhead = self.loopOn ? self.loopStart : parked
+            // Exact punch at the timeline position the user parked.
+            self.playhead = parked
+            self.noteScanHead = parked
             if self.recordMode == "pads" {
                 self.beginPadRecording()
             } else if self.recordMode == "piano" {
                 self.beginPianoRecording()
             } else {
-                self.audio.setClick(on: self.clickOn, gain: self.clickGain, bpm: self.bpm, playhead: self.playhead, playing: false)
+                self.audio.setClick(on: self.clickOn, gain: self.clickGain, bpm: self.bpm, playhead: parked, playing: self.clickOn)
                 self.beginRecording()
             }
         }
@@ -3887,7 +3894,8 @@ final class CoachStore {
 
     private func beginPadRecording() {
         ensurePadTracks()
-        playhead = loopOn ? loopStart : 1
+        // Keep the parked / punched playhead — never snap to bar 1 after count-in.
+        playhead = loopOn ? loopStart : max(1, playhead)
         recordOriginBar = playhead
         recordStartedAt = Date()
         recordMode = "pads"
@@ -3896,10 +3904,11 @@ final class CoachStore {
         monitorOn = false
         countingIn = false
         countPunchBeat = -1
-        countIn = 1
+        countIn = 0
         countInBar = 0
         startArrangement(allowEmpty: true)
-        flash(loopOn ? "Recording pads in the \(Int(loopBars)) bar loop." : "Recording pads from bar 0. Hit record again to stop.")
+        let bar = Int(max(0, playhead - 1))
+        flash(loopOn ? "Recording pads in the \(Int(loopBars)) bar loop." : "Recording pads from bar \(bar). Hit record again to stop.")
     }
 
     private func beginPianoRecording() {
@@ -4467,11 +4476,15 @@ final class CoachStore {
     }
 
     private func tickUI() {
-        if countingIn == false, playingBeatId != nil || isRecording {
+        // Advance during count-in pre-roll too — otherwise “4 bars ahead” never plays.
+        if playingBeatId != nil || isRecording || countingIn {
             let barsPerSecond = Double(bpm) / 60 / 4
             let next = playhead + barsPerSecond / 30
             let end = Double(max(1, songBars)) + 1
-            if loopOn, next >= loopEnd {
+            if countingIn {
+                // Pre-roll never wraps or stops — punch handler owns the end.
+                playhead = next
+            } else if loopOn, next >= loopEnd {
                 let span = max(0.25, loopEnd - loopStart)
                 var wrapped = next
                 while wrapped >= loopEnd { wrapped -= span }
@@ -4496,7 +4509,7 @@ final class CoachStore {
             } else {
                 playhead = next
             }
-            if playingBeatId != nil || isRecording {
+            if countingIn == false, playingBeatId != nil || isRecording {
                 fireSequenceStep()
                 soundTimelinePiano()
                 // Skip strip automation while the user is dragging — keeps the studio page fluent.

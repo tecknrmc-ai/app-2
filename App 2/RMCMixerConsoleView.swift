@@ -24,6 +24,7 @@ struct LiveHDMixerRack: View {
 
     var body: some View {
         GeometryReader { geo in
+            let columnH = max(360, geo.size.height - 28)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(scope == .padGroup ? "RMPAD PADS" : "MIXER")
@@ -34,7 +35,7 @@ struct LiveHDMixerRack: View {
                             .font(.system(size: 9, weight: .medium, design: .rounded))
                             .foregroundStyle(ConsoleTheme.textSecondary)
                     }
-                    Text("\(stripIDs.filter { $0 != "trk-master" }.count) CH + Master")
+                    Text("\(max(0, stripIDs.count - (stripIDs.contains("trk-master") ? 1 : 0))) CH + Master")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(ConsoleTheme.textSecondary)
                         .monospacedDigit()
@@ -43,23 +44,34 @@ struct LiveHDMixerRack: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 8)
 
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(alignment: .top, spacing: ConsoleTheme.stripSpacing) {
-                        ForEach(stripIDs, id: \.self) { id in
-                            LiveHDStripHost(trackID: id, phase: phase, columnHeight: geo.size.height - 28)
+                if stripIDs.isEmpty {
+                    Text("No mixer channels yet — open a session with tracks.")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ConsoleTheme.textSecondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(alignment: .top, spacing: ConsoleTheme.stripSpacing) {
+                            ForEach(stripIDs, id: \.self) { id in
+                                LiveHDStripHost(trackID: id, phase: phase, columnHeight: columnH)
+                                    .frame(height: columnH, alignment: .top)
+                            }
                         }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: max(420, geo.size.height - 28), alignment: .top)
+                    .scrollDisabled(store.controlHeld)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .scrollDisabled(store.controlHeld)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ConsoleTheme.bg)
-        .onAppear { store.sync.attach(store) }
+        .onAppear {
+            store.sync.attach(store)
+            store.releaseControl()
+        }
         .onReceive(Timer.publish(every: 1.0 / 24.0, on: .main, in: .common).autoconnect()) { _ in
             if store.playingBeatId != nil || store.isRecording { phase += 0.11 }
         }
@@ -112,18 +124,40 @@ struct LiveHDStripHost: View {
     var phase: Double
     var columnHeight: CGFloat
     @Environment(CoachStore.self) private var store
-    @State private var draft: ChannelModel?
+    @State private var draft: ChannelModel = ChannelModel(
+        id: "pending",
+        code: "CH",
+        name: "…",
+        icon: "waveform",
+        accent: ConsoleTheme.amber,
+        eqPoints: [0.5, 0.5, 0.5, 0.5, 0.5],
+        inserts: [],
+        auxSends: [0, 0, 0, 0]
+    )
     @State private var writing = false
+    @State private var ready = false
+
+    private var binding: Binding<ChannelModel> {
+        Binding(
+            get: { draft },
+            set: { next in
+                writing = true
+                draft = next
+                if ready {
+                    ConsoleBridge.apply(next, store: store, trackID: trackID)
+                }
+                writing = false
+            }
+        )
+    }
 
     var body: some View {
-        Group {
-            if let binding = draftBinding {
-                if trackID == "trk-master" || binding.wrappedValue.isMaster {
+        ScrollView(.vertical, showsIndicators: false) {
+            Group {
+                if trackID == "trk-master" || draft.isMaster {
                     MasterStripView(master: binding, phase: phase)
-                        .frame(height: max(420, columnHeight), alignment: .top)
                 } else {
                     ChannelStripView(channel: binding, onSelect: { store.pickTrack(trackID) })
-                        .frame(height: max(420, columnHeight), alignment: .top)
                         .overlay(
                             RoundedRectangle(cornerRadius: 6)
                                 .stroke(
@@ -132,40 +166,37 @@ struct LiveHDStripHost: View {
                                 )
                         )
                 }
-            } else {
-                Color.clear
-                    .frame(width: trackID == "trk-master" ? ConsoleTheme.masterWidth : ConsoleTheme.channelWidth)
             }
+            .frame(maxWidth: .infinity, alignment: .top)
         }
-        .onAppear { pull() }
+        .frame(
+            width: trackID == "trk-master" ? ConsoleTheme.masterWidth : ConsoleTheme.channelWidth,
+            height: max(360, columnHeight),
+            alignment: .top
+        )
+        .clipped()
+        .onAppear {
+            draft = ConsoleBridge.model(store: store, trackID: trackID)
+            ready = true
+        }
         .onChange(of: store.selectedTrackId) { _, _ in
-            if writing == false { pull() }
+            if writing == false { softPull() }
         }
         .onReceive(Timer.publish(every: 1.0 / 20.0, on: .main, in: .common).autoconnect()) { _ in
-            guard store.controlHeld == false, writing == false else {
+            guard ready else { return }
+            if store.controlHeld || writing {
                 refreshMetersOnly()
-                return
+            } else {
+                softPull()
             }
-            pull()
         }
     }
 
-    private var draftBinding: Binding<ChannelModel>? {
-        guard draft != nil else { return nil }
-        return Binding(
-            get: { draft ?? ConsoleBridge.model(store: store, trackID: trackID) },
-            set: { next in
-                writing = true
-                draft = next
-                ConsoleBridge.apply(next, store: store, trackID: trackID)
-                writing = false
-            }
-        )
-    }
-
-    private func pull() {
+    private func softPull() {
         let model = ConsoleBridge.model(store: store, trackID: trackID)
-        if store.controlHeld, var current = draft {
+        // Keep local knob positions during a grab; only sync meters / flags.
+        if store.controlHeld {
+            var current = draft
             current.meterL = model.meterL
             current.meterR = model.meterR
             current.grLevel = model.grLevel
@@ -177,7 +208,7 @@ struct LiveHDStripHost: View {
     }
 
     private func refreshMetersOnly() {
-        guard var current = draft else { return }
+        var current = draft
         let live = ConsoleBridge.model(store: store, trackID: trackID)
         current.meterL = live.meterL
         current.meterR = live.meterR

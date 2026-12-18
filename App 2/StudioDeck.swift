@@ -904,7 +904,7 @@ struct StudioDeck: View {
                         }
                         .frame(width: showTrackRail ? laneLabelWidth : 92)
                         .padding(.leading, 8)
-                        .coachButtonLayer(1_500)
+                        // Keep track labels clickable — do not raise above the lane hit targets.
                     }
                     ScrollView(.horizontal, showsIndicators: true) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -928,26 +928,14 @@ struct StudioDeck: View {
                         .transaction { txn in
                             if barDragStart != nil { txn.disablesAnimations = true }
                         }
-                        #if os(macOS)
-                        // Drop target covers lanes only — never Upload / Tracks / transport.
-                        .background {
-                            ArrangementFileDrop(isTargeted: $audioDropHover) { urls in
-                                store.importArrangementFiles(urls)
-                                for url in urls where url.lastPathComponent.hasPrefix("rmc-drop-") {
-                                    try? FileManager.default.removeItem(at: url)
-                                }
-                            }
-                        }
-                        #endif
+                        // SwiftUI drop only — AppKit ArrangementFileDrop as a background was eating track clicks.
+                        .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .coordinateSpace(name: "arrangeViewport")
                     .contentMargins(.horizontal, 0, for: .scrollContent)
                     .defaultScrollAnchor(.leading)
-                    .simultaneousGesture(arrangementZoom)
-                    #if os(iOS)
-                    .onDrop(of: arrangementDropTypes, isTargeted: $audioDropHover, perform: arrangementDrop(providers:))
-                    #endif
+                    .gesture(arrangementZoom)
                 }
                 .coordinateSpace(name: "studioArrange")
                 .overlay {
@@ -969,7 +957,9 @@ struct StudioDeck: View {
         }
         .onAppear {
             store.releaseControl()
+            store.arrangeTool = .arrow
             showTrackRail = true
+            lassoBox = nil
         }
         .onChange(of: store.subview) { _, _ in
             store.releaseControl()
@@ -1303,8 +1293,8 @@ struct StudioDeck: View {
             }
             .frame(width: laneWidth, alignment: .leading)
             .contentShape(Rectangle())
-            // DragGesture(minimumDistance: 0) also parks the playhead on a Logic-style click.
-            .highPriorityGesture(playheadDrag)
+            // Ruler-only playhead scrub — never covers track lanes below.
+            .gesture(playheadDrag)
             .overlay(alignment: .trailing) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(Color.coachAmber)
@@ -1312,8 +1302,7 @@ struct StudioDeck: View {
                     .padding(.trailing, 1)
                     .contentShape(Rectangle())
                     .help("Drag to add or remove bars")
-                    .highPriorityGesture(barLengthDrag)
-                    .coachButtonLayer(2_000)
+                    .gesture(barLengthDrag)
             }
         }
         .frame(width: laneWidth, height: rowHeight, alignment: .topLeading)
