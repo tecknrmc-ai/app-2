@@ -12,6 +12,8 @@
   `scripts/build_lexar.sh`
   - macOS only: `scripts/build_lexar.sh mac`
   - iOS only: `scripts/build_lexar.sh ios`
+  - Recover Xcode “invalid reuse after initialization failure”: `scripts/build_lexar.sh clean mac`
+- Never point Xcode at `~/Library/Developer/Xcode/DerivedData/App_2-*` for this project — WorkspaceSettings pins Lexar `App2Build` only. Concurrent Library + Lexar DerivedData builds corrupt the build DB and surface that reuse error.
 - The script refuses any project root other than `/Volumes/Lexar/App 2`, strips exFAT AppleDouble `._*` junk, then resigns.
 - After a successful build, the live macOS app is:
   `/Volumes/Lexar/App2Build/Build/Products/Debug/App 2.app`

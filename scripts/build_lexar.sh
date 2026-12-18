@@ -7,6 +7,7 @@
 #   scripts/build_lexar.sh            # macOS + iOS
 #   scripts/build_lexar.sh mac        # macOS only
 #   scripts/build_lexar.sh ios        # iOS only
+#   scripts/build_lexar.sh clean mac  # wipe DerivedData then mac build (fixes Xcode "invalid reuse…")
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,6 +19,11 @@ MAC_MIRROR="${LEXAR}/App2BuildMac"
 IOS_DD="${LEXAR}/App2BuildIOS"
 SCHEME="App 2"
 TARGET="${1:-all}"
+DO_CLEAN=0
+if [[ "${TARGET}" == "clean" ]]; then
+  DO_CLEAN=1
+  TARGET="${2:-all}"
+fi
 
 # Lexar is typically exFAT/FAT — disable AppleDouble (._*) forks that break codesign.
 export COPYFILE_DISABLE=1
@@ -161,7 +167,30 @@ build_ios() {
   fi
 }
 
+clean_derived() {
+  echo "==> cleaning Lexar DerivedData + Library App_2 caches (invalid-reuse recovery)"
+  # Stale Library DerivedData fights the WorkspaceSettings pin and corrupts XCBuildData.
+  rm -rf /Users/teckn/Library/Developer/Xcode/DerivedData/App_2-* 2>/dev/null || true
+  case "$TARGET" in
+    mac|macos)
+      rm -rf "${MAC_DD}/Build" "${MAC_DD}/Index.noindex" "${MAC_DD}/Logs" "${MAC_DD}/ModuleCache.noindex" \
+             "${MAC_MIRROR}/Build" 2>/dev/null || true
+      ;;
+    ios|iphone)
+      rm -rf "${IOS_DD}/Build" "${IOS_DD}/Index.noindex" "${IOS_DD}/Logs" "${IOS_DD}/ModuleCache.noindex" 2>/dev/null || true
+      ;;
+    all)
+      rm -rf "${MAC_DD}/Build" "${MAC_DD}/Index.noindex" "${MAC_DD}/Logs" "${MAC_DD}/ModuleCache.noindex" \
+             "${MAC_MIRROR}/Build" \
+             "${IOS_DD}/Build" "${IOS_DD}/Index.noindex" "${IOS_DD}/Logs" "${IOS_DD}/ModuleCache.noindex" 2>/dev/null || true
+      ;;
+  esac
+}
+
 cd "$ROOT"
+if [[ "$DO_CLEAN" == "1" ]]; then
+  clean_derived
+fi
 case "$TARGET" in
   mac|macos) build_mac ;;
   ios|iphone) build_ios ;;
@@ -170,7 +199,7 @@ case "$TARGET" in
     build_ios
     ;;
   *)
-    echo "usage: $0 [all|mac|ios]" >&2
+    echo "usage: $0 [all|mac|ios|clean mac|clean ios|clean all]" >&2
     exit 2
     ;;
 esac
