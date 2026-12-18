@@ -303,6 +303,7 @@ struct LaunchFlow: View {
     private var launchMenu: some View {
         StartupMenuView()
     }
+}
 
 struct StartupHub: View {
     @Environment(CoachStore.self) private var store
@@ -779,177 +780,9 @@ struct StartupHub: View {
 
 }
 
-    private func marquee(landscape: Bool) -> some View {
-        VStack(spacing: 4) {
-            Text("★ EST. STUDIO ★")
-                .font(.system(size: 10, weight: .heavy, design: .rounded))
-                .tracking(1.6)
-                .foregroundStyle(LaunchTheme.goldPale)
-            Text("RMC136C")
-                .font(.system(size: landscape ? 28 : 34, weight: .black, design: .serif))
-                .tracking(2)
-            Text("PRO AUDIO DAW")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .tracking(2.2)
-            Text(store.songTitle.isEmpty ? "RM MUSIC STUDIO" : store.songTitle)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
-        }
-        .foregroundStyle(LaunchTheme.ivory)
-        .frame(maxWidth: landscape ? 420 : .infinity)
-        .padding(.vertical, 16)
-        .padding(.horizontal, 18)
-        .background(LaunchTheme.glass.opacity(0.88), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(
-                    LinearGradient(colors: [LaunchTheme.goldBright, LaunchTheme.steel, LaunchTheme.laser], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: LaunchTheme.gold.opacity(0.35), radius: 14, y: -2)
-        .shadow(color: LaunchTheme.laser.opacity(0.28), radius: 14, y: 8)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private func controls(landscape: Bool) -> some View {
-        if landscape {
-            HStack(spacing: 12) {
-                heroButton(compact: true)
-                tile("Projects", "folder.fill", LaunchTheme.gold) {
-                    store.sanitizeProjects()
-                    store.showProjects = true
-                }
-                tile("RMPad", "square.grid.2x2.fill", LaunchTheme.laser) {
-                    store.startPadMenu()
-                }
-            }
-            .frame(height: 68)
-            .padding(.horizontal, 16)
-        } else {
-            VStack(spacing: 12) {
-                heroButton(compact: false)
-                    .frame(height: 76)
-                HStack(spacing: 12) {
-                    tile("Projects", "folder.fill", LaunchTheme.gold) {
-                        store.sanitizeProjects()
-                        store.showProjects = true
-                    }
-                    tile("RMPad", "square.grid.2x2.fill", LaunchTheme.laser) {
-                        store.startPadMenu()
-                    }
-                }
-                .frame(height: 138)
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    private func heroButton(compact: Bool) -> some View {
-        Button {
-            store.startNewFile()
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "plus")
-                    .font(.system(size: compact ? 20 : 26, weight: .bold))
-                    .foregroundStyle(LaunchTheme.rose)
-                Text("Start New")
-                    .font(.system(size: compact ? 16 : 19, weight: .bold, design: .serif))
-                    .foregroundStyle(LaunchTheme.ivory)
-                    .frame(maxWidth: .infinity)
-                ZStack {
-                    Circle().fill(LaunchTheme.laser.opacity(0.28))
-                    Circle().stroke(LinearGradient(colors: [LaunchTheme.goldPale, LaunchTheme.laser], startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                    Image(systemName: "play.fill")
-                        .font(.system(size: compact ? 11 : 13, weight: .bold))
-                        .foregroundStyle(LaunchTheme.goldPale)
-                }
-                .frame(width: compact ? 28 : 34, height: compact ? 28 : 34)
-            }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RadialGradient(colors: [LaunchTheme.heroCenter, LaunchTheme.heroEdge], center: .center, startRadius: 8, endRadius: 220)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(launchBevel(corner: 18))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(LaunchPressStyle(accent: LaunchTheme.goldPale))
-    }
-
-    private func tile(_ title: String, _ symbol: String, _ accent: Color, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-        } label: {
-            VStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(accent)
-                    .shadow(color: accent.opacity(0.65), radius: 6)
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(LaunchTheme.label)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                LinearGradient(colors: [LaunchTheme.tileTop, LaunchTheme.tileBottom], startPoint: .top, endPoint: .bottom)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(launchBevel(corner: 16, accent: accent))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(LaunchPressStyle(accent: accent))
-    }
-
-    private func launchBevel(corner: CGFloat, accent: Color = LaunchTheme.goldPale) -> some View {
-        RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .stroke(
-                LinearGradient(colors: [accent, LaunchTheme.laser.opacity(0.85), LaunchTheme.steel], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1.2
-            )
-    }
-}
 
 private enum LaunchIntro {
     static var played = false
-}
-
-private enum LaunchTheme {
-    static let obsidian = Color(red: 13/255, green: 13/255, blue: 20/255)
-    static let glass = Color(red: 17/255, green: 17/255, blue: 25/255)
-    static let gold = Color(red: 212/255, green: 175/255, blue: 55/255)
-    static let goldBright = Color(red: 229/255, green: 193/255, blue: 88/255)
-    static let goldPale = Color(red: 243/255, green: 208/255, blue: 107/255)
-    static let laser = Color(red: 1, green: 0, blue: 51/255)
-    static let steel = Color(red: 42/255, green: 42/255, blue: 53/255)
-    static let ivory = Color(red: 245/255, green: 245/255, blue: 247/255)
-    static let label = Color(red: 242/255, green: 242/255, blue: 245/255)
-    static let rose = Color(red: 158/255, green: 90/255, blue: 99/255)
-    static let tileTop = Color(red: 34/255, green: 34/255, blue: 44/255)
-    static let tileBottom = Color(red: 16/255, green: 16/255, blue: 22/255)
-    static let heroCenter = Color(red: 30/255, green: 12/255, blue: 18/255)
-    static let heroEdge = Color(red: 18/255, green: 18/255, blue: 26/255)
-}
-
-private struct LaunchPressStyle: ButtonStyle {
-    var accent: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .shadow(color: accent.opacity(configuration.isPressed ? 0.65 : 0.2), radius: configuration.isPressed ? 14 : 6)
-            // Avoid animating the whole launch stack on macOS — that made clicks feel stuck.
-            .animation(nil, value: configuration.isPressed)
-            .onChange(of: configuration.isPressed) { _, pressed in
-                if pressed { PlatformHaptics.medium() }
-            }
-    }
 }
 
 private struct StartupFilm: View {
@@ -1852,6 +1685,6 @@ struct NoteEditPage: View {
 }
 
 #Preview("RMPAD Startup Hub") {
-    LaunchFlow.StartupHub()
+    StartupMenuView()
         .environment(CoachStore())
 }
