@@ -64,122 +64,173 @@ struct StartupMenuView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 0) {
-            StartupTopNavBar(
-                bpm: tempo,
-                timeSignature: timeSignature,
-                musicalKey: selectedKey,
-                onTutorials: { showToast("Tutorials panel is on the left") },
-                onNews: { showToast("Guide tips are on the right") }
-            )
+        GeometryReader { geo in
+            let narrow = geo.size.width < 900
+            let titleSize: CGFloat = narrow ? 26 : 34
+            VStack(spacing: 0) {
+                StartupTopNavBar(
+                    bpm: tempo,
+                    timeSignature: timeSignature,
+                    musicalKey: selectedKey,
+                    onTutorials: { showToast("Tutorials panel is on the left") },
+                    onNews: { showToast("Guide tips are on the right") }
+                )
 
-            HStack(spacing: 0) {
-                StartupLeftSidebar(tutorials: tutorials)
-                    .frame(width: 210)
-
-                Rectangle().fill(RMPADTheme.borderSubtle).frame(width: 1)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack(spacing: 8) {
-                            ForEach(StartupWorkspaceTab.allCases) { tab in
-                                StartupTabPill(
-                                    title: tab.rawValue,
-                                    isSelected: selectedTab == tab
-                                ) {
-                                    withAnimation(.easeInOut(duration: 0.18)) { selectedTab = tab }
-                                }
+                Group {
+                    if narrow {
+                        // Phone / compact: one scroll column — no fixed side rails that overflow.
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 14) {
+                                workspaceTabs
+                                brandTitle(size: titleSize)
+                                tabContent
+                                StartupLeftSidebar(tutorials: tutorials)
+                                    .frame(maxWidth: .infinity)
+                                StartupRightSidebar(tips: tips)
+                                    .frame(maxWidth: .infinity)
+                                statusChip
                             }
-                            Spacer(minLength: 0)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(RMPADTheme.bgDeep)
+                    } else {
+                        HStack(spacing: 0) {
+                            StartupLeftSidebar(tutorials: tutorials)
+                                .frame(width: min(210, geo.size.width * 0.2))
 
-                        HStack(spacing: 10) {
-                            Text("RMC136C")
-                                .font(.system(size: 34, weight: .black, design: .rounded))
-                                .foregroundStyle(
-                                    LinearGradient(
-                                        colors: [.white, Color(white: 0.78)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                            Text("Audio")
-                                .font(.system(size: 34, weight: .black, design: .rounded))
-                                .foregroundStyle(RMPADTheme.titleAmberGradient)
-                                .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10)
-                        }
-                        .padding(.top, -4)
-                        .padding(.bottom, -6)
+                            Rectangle().fill(RMPADTheme.borderSubtle).frame(width: 1)
 
-                        switch selectedTab {
-                        case .newProject:
-                            newProjectCard
-                            soundBankSection
-                        case .openProject:
-                            projectListCard(title: "OPEN PROJECT", empty: "Saved projects show up here.") {
-                                ForEach(store.projects) { project in
-                                    projectRow(project) { store.loadProject(project) }
+                            ScrollView(.vertical, showsIndicators: false) {
+                                VStack(alignment: .leading, spacing: 18) {
+                                    workspaceTabs
+                                    brandTitle(size: titleSize)
+                                    tabContent
+                                    statusChip
                                 }
+                                .padding(20)
                             }
-                        case .templates:
-                            projectListCard(title: "TEMPLATES", empty: "Templates you save will start new sessions from here.") {
-                                Button {
-                                    store.saveCurrentAsTemplate()
-                                    showToast("Saved current session as template")
-                                } label: {
-                                    Text("Save Current Session as Template")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(.black.opacity(0.9))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 10)
-                                        .background(RMPADTheme.amberGradient)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                }
-                                .buttonStyle(.plain)
-                                ForEach(store.sessionTemplates) { template in
-                                    projectRow(template) { store.startFromTemplate(template) }
-                                }
-                            }
-                        case .recentProjects:
-                            projectListCard(title: "RECENT PROJECTS", empty: "Projects you open will be listed here, newest first.") {
-                                ForEach(store.projects.sorted { $0.updatedAt > $1.updatedAt }) { project in
-                                    projectRow(project) { store.loadProject(project) }
-                                }
-                            }
-                        }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(RMPADTheme.bgDeep)
 
-                        if let statusMessage {
-                            Text(statusMessage)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(RMPADTheme.cyan)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(RMPADTheme.cyan.opacity(0.12))
-                                .clipShape(Capsule())
-                                .transition(.opacity)
+                            Rectangle().fill(RMPADTheme.borderSubtle).frame(width: 1)
+
+                            StartupRightSidebar(tips: tips)
+                                .frame(width: min(215, geo.size.width * 0.2))
                         }
                     }
-                    .padding(20)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(RMPADTheme.bgDeep)
+                .clipped()
 
-                Rectangle().fill(RMPADTheme.borderSubtle).frame(width: 1)
-
-                StartupRightSidebar(tips: tips)
-                    .frame(width: 215)
+                Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1)
+                StartupBottomStatusBar()
             }
-
-            Rectangle().fill(RMPADTheme.borderSubtle).frame(height: 1)
-            StartupBottomStatusBar()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RMPADTheme.bgDeep)
+        .clipped()
         .onAppear {
             if projectName.isEmpty || projectName == "Untitled Project" {
                 projectName = store.songTitle.isEmpty ? "Untitled Project" : store.songTitle
             }
             tempo = Double(min(240, max(40, store.bpm)))
             selectedKey = "\(store.tuneKey) \(store.tuneScale == "Minor" ? "Min" : "Maj")"
+        }
+    }
+
+    private var workspaceTabs: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(StartupWorkspaceTab.allCases) { tab in
+                    StartupTabPill(
+                        title: tab.rawValue,
+                        isSelected: selectedTab == tab
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.18)) { selectedTab = tab }
+                    }
+                }
+            }
+        }
+    }
+
+    private func brandTitle(size: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            Text("RMC136C")
+                .font(.system(size: size, weight: .black, design: .rounded))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [.white, Color(white: 0.78)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+            Text("Audio")
+                .font(.system(size: size, weight: .black, design: .rounded))
+                .foregroundStyle(RMPADTheme.titleAmberGradient)
+                .shadow(color: RMPADTheme.amber.opacity(0.45), radius: 10)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+        }
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        switch selectedTab {
+        case .newProject:
+            newProjectCard
+            soundBankSection
+        case .openProject:
+            projectListCard(title: "OPEN PROJECT", empty: "Saved projects show up here.") {
+                ForEach(store.projects) { project in
+                    projectRow(project) { store.loadProject(project) }
+                }
+            }
+        case .templates:
+            projectListCard(title: "TEMPLATES", empty: "Templates you save will start new sessions from here.") {
+                Button {
+                    store.saveCurrentAsTemplate()
+                    showToast("Saved current session as template")
+                } label: {
+                    Text("Save Current Session as Template")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.9))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(RMPADTheme.amberGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                ForEach(store.sessionTemplates) { template in
+                    projectRow(template) { store.startFromTemplate(template) }
+                }
+            }
+        case .recentProjects:
+            projectListCard(title: "RECENT PROJECTS", empty: "Projects you open will be listed here, newest first.") {
+                ForEach(store.projects.sorted { $0.updatedAt > $1.updatedAt }) { project in
+                    projectRow(project) { store.loadProject(project) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusChip: some View {
+        if let statusMessage {
+            Text(statusMessage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(RMPADTheme.cyan)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(RMPADTheme.cyan.opacity(0.12))
+                .clipShape(Capsule())
+                .transition(.opacity)
         }
     }
 

@@ -90,40 +90,44 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if !store.sessionOpen {
-                LaunchFlow()
-            } else if store.padSession {
-                PadMenuSession()
-            } else if store.padFull {
-                // Mixer must open channel strips — never the arrangement strip.
-                if store.showPadGroupMixer {
-                    PadMixerPage()
-                } else {
-                    SidewaysPad()
-                }
-            } else if store.pianoFull {
-                if store.showPadGroupMixer {
-                    PadMixerPage()
-                } else {
-                    VStack(spacing: 0) {
-                        SidewaysPiano()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                        if store.showPadArrangement {
-                            PadArrangementStrip()
-                        }
+            Group {
+                if !store.sessionOpen {
+                    LaunchFlow()
+                } else if store.padSession {
+                    PadMenuSession()
+                } else if store.padFull {
+                    // Mixer must open channel strips — never the arrangement strip.
+                    if store.showPadGroupMixer {
+                        PadMixerPage()
+                    } else {
+                        SidewaysPad()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+                } else if store.pianoFull {
+                    if store.showPadGroupMixer {
+                        PadMixerPage()
+                    } else {
+                        VStack(spacing: 0) {
+                            SidewaysPiano()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                            if store.showPadArrangement {
+                                PadArrangementStrip()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                    }
+                } else if store.tab == .brands {
+                    framed { PhoneShell() }
+                } else {
+                    StudioDeck()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .background(Color.coachBG.ignoresSafeArea())
                 }
-            } else if store.tab == .brands {
-                framed { PhoneShell() }
-            } else {
-                StudioDeck()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .background(Color.coachBG.ignoresSafeArea())
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             if let toast = store.toast {
                 VStack {
                     Spacer()
@@ -1043,40 +1047,47 @@ struct PadMixerPage: View {
                 SessionPeakBar(full: true, onClear: { store.clearClips() })
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
             .background(Color(red: 13/255, green: 17/255, blue: 26/255))
+            .clipped()
             .coachChromeLayer()
 
-            if store.padMixerFullscreen {
-                RMCMixerConsoleView(scope: .padGroup)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .zIndex(0)
-            } else {
-                // Same idea as arrangement under pads: play surface on top, mixer strip below (~arrangement height).
-                VStack(spacing: 0) {
-                    Group {
-                        if store.pianoFull {
-                            SidewaysPiano()
-                        } else {
-                            BeatPadView()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .frame(minHeight: 200)
-                    .clipped()
-                    Rectangle()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(height: 1)
+            GeometryReader { geo in
+                if store.padMixerFullscreen {
                     RMCMixerConsoleView(scope: .padGroup)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 360)
+                        .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
+                } else {
+                    // Pads on top; mixer band sized to the remaining height (fits phones).
+                    let mixerH = min(320, max(200, geo.size.height * 0.42))
+                    VStack(spacing: 0) {
+                        Group {
+                            if store.pianoFull {
+                                SidewaysPiano()
+                            } else {
+                                BeatPadView()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(height: 1)
+                        RMCMixerConsoleView(scope: .padGroup)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: mixerH)
+                            .clipped()
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .background(RMCTheme.obsidian)
         .overlay(alignment: .topLeading) {
             if showPageMenu {

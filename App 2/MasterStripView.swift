@@ -7,7 +7,7 @@ struct MasterStripView: View {
     var stripWidth: CGFloat = ConsoleTheme.masterWidth
     var compact: Bool = false
 
-    private var faderHeight: CGFloat { compact ? 110 : 168 }
+    private var faderHeight: CGFloat { compact ? 72 : 112 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,12 +42,12 @@ struct MasterStripView: View {
                 loudnessCard
                 if compact == false {
                     VectorscopeView(phase: phase)
-                        .frame(height: 72)
+                        .frame(height: 48)
                     DynamicsGraph(threshold: $master.threshold, accent: ConsoleTheme.amber)
-                        .frame(height: 52)
+                        .frame(height: 40)
                 }
-                RotaryKnob(value: $master.pan, size: compact ? 26 : 30, accent: ConsoleTheme.cyan, label: compact ? nil : "L   C   R")
-                Spacer(minLength: 4)
+                RotaryKnob(value: $master.pan, size: compact ? 22 : 26, accent: ConsoleTheme.cyan, label: compact ? nil : "L   C   R")
+                Spacer(minLength: 2)
                 faderRow
                 Text("MASTER")
                     .font(.system(size: compact ? 8 : 9, weight: .heavy, design: .monospaced))

@@ -346,10 +346,15 @@ struct StudioDeck: View {
                 .padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 8)
+        #if os(iOS)
+        .frame(minHeight: 56, maxHeight: 68)
+        #else
         .frame(height: 72)
+        #endif
         .background(Color(red: 13/255, green: 17/255, blue: 26/255).opacity(0.92))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).allowsHitTesting(false) }
+        .clipped()
         .coachChromeLayer()
     }
 
@@ -690,14 +695,20 @@ struct StudioDeck: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
     private var arrangementWorkspace: some View {
         GeometryReader { geo in
+            let showSideStrip = store.studioChannelOpen
+                && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit)
+                && geo.size.width >= 420
+            let fxWidth = min(220, max(160, geo.size.width * 0.28))
             HStack(spacing: 0) {
-                if store.studioChannelOpen && (store.subview == .timeline || store.subview == .splits || store.studioMixerSplit) {
+                if showSideStrip {
                     arrangementChannelStrip
                 }
                 Group {
@@ -723,12 +734,12 @@ struct StudioDeck: View {
                 .clipped()
                 if showFX {
                     panel("FX", close: { showFX = false }) { effectsRail }
-                        .frame(width: min(250, geo.size.width * 0.32))
+                        .frame(width: min(fxWidth, geo.size.width * 0.32))
                         .coachButtonLayer(2_000)
                 }
                 if showRMXSounds {
                     RMXSoundsPanel { showRMXSounds = false }
-                        .frame(width: min(400, max(300, geo.size.width * 0.34)))
+                        .frame(width: min(340, max(240, geo.size.width * 0.34)))
                         .coachButtonLayer(2_000)
                 }
             }
@@ -742,13 +753,15 @@ struct StudioDeck: View {
             let id = store.sync.selectedTrackID
             let track = store.tracks.first { $0.id == id } ?? store.studioArrangementTracks.first
             let stripID = track?.id ?? id
-            // Studio side strip fills the Channel column top→bottom — not the doubled mixer width.
+            // Studio side strip fills the Channel column top→bottom — dense, fully visible.
             LiveHDSideStrip(trackID: stripID, columnHeight: geo.size.height)
-                .frame(width: ConsoleTheme.sideChannelWidth + 8, height: geo.size.height, alignment: .top)
+                .frame(width: ConsoleTheme.sideChannelWidth + 4, height: geo.size.height, alignment: .top)
+                .clipped()
         }
-        .frame(width: ConsoleTheme.sideChannelWidth + 16)
+        .frame(width: ConsoleTheme.sideChannelWidth + 10)
         .frame(maxHeight: .infinity)
-        .padding(.leading, 6)
+        .padding(.leading, 4)
+        .clipped()
         .background(ConsoleTheme.bg)
     }
 

@@ -23,8 +23,11 @@ struct LiveHDMixerRack: View {
 
     var body: some View {
         GeometryReader { geo in
-            let columnH = max(420, geo.size.height - 28)
-            VStack(alignment: .leading, spacing: 6) {
+            let headerH: CGFloat = 26
+            // Fit the available column — never force taller-than-screen strips.
+            let columnH = max(240, geo.size.height - headerH - 8)
+            let dense = ConsoleTheme.stripCompact(forHeight: columnH)
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(scope == .padGroup ? "RMPAD PADS" : "MIXER")
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
@@ -33,15 +36,19 @@ struct LiveHDMixerRack: View {
                         Text("Routes into RMPAD")
                             .font(.system(size: 9, weight: .medium, design: .rounded))
                             .foregroundStyle(ConsoleTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     Text("\(max(0, stripIDs.count - (stripIDs.contains("trk-master") ? 1 : 0))) CH + Master")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .foregroundStyle(ConsoleTheme.textSecondary)
                         .monospacedDigit()
+                        .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 8)
+                .padding(.leading, 10)
+                .padding(.trailing, 6)
+                .frame(height: headerH)
 
                 if stripIDs.isEmpty {
                     Text("No mixer channels yet — open a session with tracks.")
@@ -56,21 +63,23 @@ struct LiveHDMixerRack: View {
                                     trackID: id,
                                     phase: phase,
                                     columnHeight: columnH,
-                                    compact: false
+                                    compact: dense
                                 )
                                 .frame(height: columnH, alignment: .top)
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
                     }
                     .scrollDisabled(store.controlHeld)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .background(ConsoleTheme.bg)
         .onAppear {
             store.sync.attach(store)
@@ -193,8 +202,8 @@ struct LiveHDStripHost: View {
         }
         .frame(
             width: stripWidth,
-            // Studio side strip fills its column exactly; full mixer strips stay tall.
-            height: compact ? max(1, columnHeight) : max(420, columnHeight),
+            // Always match the host column so the whole strip stays on-screen.
+            height: max(1, columnHeight),
             alignment: .top
         )
         .clipped()

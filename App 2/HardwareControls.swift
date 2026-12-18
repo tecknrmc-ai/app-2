@@ -363,7 +363,7 @@ struct HardwareFader: View {
                 withAnimation(.spring(response: 0.2)) { value = 60.0 / 72.0 }
             }
         }
-        .frame(minHeight: 80)
+        .frame(minHeight: 56)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

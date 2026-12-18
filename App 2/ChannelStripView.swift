@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Hardware-glass channel strip. Pure UI — bind a `ChannelModel`.
-/// `compact` is for the studio home side strip (narrow, fill column). Full mixer pages use the doubled width.
+/// `compact` densifies modules so the whole strip fits the column (studio side + phone mixer).
 struct ChannelStripView: View {
     @Binding var channel: ChannelModel
     var showsIOMenu: Bool = true
@@ -9,42 +9,43 @@ struct ChannelStripView: View {
     var compact: Bool = false
     var onSelect: (() -> Void)? = nil
 
-    private var faderHeight: CGFloat { compact ? 110 : 168 }
-    private var eqHeight: CGFloat { compact ? 36 : 52 }
-    private var dynHeight: CGFloat { compact ? 48 : 62 }
-    private var knobSize: CGFloat { compact ? 22 : 28 }
-    private var panSize: CGFloat { compact ? 26 : 34 }
+    private var faderHeight: CGFloat { compact ? 72 : 112 }
+    private var eqHeight: CGFloat { compact ? 28 : 40 }
+    private var dynHeight: CGFloat { compact ? 40 : 52 }
+    private var knobSize: CGFloat { compact ? 18 : 24 }
+    private var panSize: CGFloat { compact ? 22 : 28 }
 
     var body: some View {
         VStack(spacing: 0) {
             channel.accent
-                .frame(height: 3)
-                .shadow(color: channel.accent.opacity(0.8), radius: 3, y: 1)
+                .frame(height: 2)
+                .shadow(color: channel.accent.opacity(0.8), radius: 2, y: 1)
 
-            VStack(spacing: compact ? 3 : 4) {
+            VStack(spacing: compact ? 2 : 3) {
                 header
-                if showsIOMenu { ioRow }
+                if showsIOMenu, compact == false { ioRow }
                 moduleDivider
                 trimRow
                 MiniEQGraph(points: $channel.eqPoints, accent: ConsoleTheme.amber, height: eqHeight)
                 filterRow
-                dynamicsModule
                 if compact == false {
+                    dynamicsModule
                     insertsModule
                     auxModule
                 } else {
+                    compactDynamicsRow
                     compactAuxRow
                 }
                 RotaryKnob(value: $channel.pan, size: panSize, accent: ConsoleTheme.textPrimary, label: compact ? nil : "L   C   R")
                     .padding(.vertical, 1)
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 faderModule
                 footerButtons
                 typeFooter
             }
-            .padding(.horizontal, compact ? 4 : 5)
-            .padding(.top, 4)
-            .padding(.bottom, 5)
+            .padding(.horizontal, compact ? 3 : 4)
+            .padding(.top, 3)
+            .padding(.bottom, 4)
         }
         .frame(width: stripWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -236,14 +237,25 @@ struct ChannelStripView: View {
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))
     }
 
+    private var compactDynamicsRow: some View {
+        HStack(spacing: 4) {
+            DynamicsGraph(threshold: $channel.threshold, accent: ConsoleTheme.amber)
+                .frame(height: 28)
+            RotaryKnob(value: $channel.threshold, size: 16, accent: ConsoleTheme.amber, label: "THR")
+        }
+        .padding(3)
+        .background(ConsoleTheme.moduleBg)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
     private var compactAuxRow: some View {
         HStack(spacing: 2) {
             ForEach(0..<min(2, channel.auxSends.count), id: \.self) { idx in
-                RotaryKnob(value: $channel.auxSends[idx], size: 16, accent: channel.accent, label: idx == 0 ? "A1" : "A2")
+                RotaryKnob(value: $channel.auxSends[idx], size: 14, accent: channel.accent, label: idx == 0 ? "A1" : "A2")
                 if idx == 0 { Spacer(minLength: 0) }
             }
         }
-        .padding(3)
+        .padding(2)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
     }
@@ -271,7 +283,7 @@ struct ChannelStripView: View {
         }
         .frame(minHeight: faderHeight)
         .frame(maxHeight: .infinity)
-        .padding(4)
+        .padding(compact ? 2 : 3)
         .background(ConsoleTheme.moduleBg)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(ConsoleTheme.moduleBorder, lineWidth: 1))
