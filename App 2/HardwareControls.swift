@@ -408,7 +408,7 @@ struct StripToggleButton: View {
     var height: CGFloat = 16
 
     var body: some View {
-        Button {
+        HardwareClick {
             isOn.toggle()
         } label: {
             Text(title)
@@ -424,6 +424,5 @@ struct StripToggleButton: View {
                 )
                 .shadow(color: isOn ? activeColor.opacity(0.45) : .clear, radius: 2)
         }
-        .buttonStyle(.plain)
     }
 }

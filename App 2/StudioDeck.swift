@@ -46,6 +46,8 @@ struct StudioDeck: View {
     @State private var barDragStart: Int?
     @State private var showGrid = true
     @State private var clipMenuID: String?
+    /// Track popup (Delete / Mute / Close) anchored on the clicked track card.
+    @State private var trackMenuID: String?
     @State private var showTakes = false
     @State private var showInspector = false
     @State private var showTrackRail = true
@@ -666,36 +668,41 @@ struct StudioDeck: View {
     }
 
     /// Clean page stack: chrome (buttons) → page tabs → work surface.
-    /// No full-screen overlays on top of transport / menus except the page menu itself.
+    /// AutoTune is flush under chrome — no studioMenu gap.
     private var arrangementScreen: some View {
         VStack(spacing: 0) {
-            commandBar
-                .coachChromeLayer()
-            studioMenu
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-                .padding(.bottom, 4)
-                .coachChromeLayer()
-            ZStack(alignment: .topLeading) {
-                arrangementWorkspace
+            if store.subview == .auv3 {
+                RMC136CAutoTuneView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .zIndex(0)
-                if showPageMenu {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .contentShape(Rectangle())
-                        .onTapGesture { showPageMenu = false }
-                        .zIndex(9_000)
-                    RMPadMenuPanel { showPageMenu = false }
-                        .padding(.top, 8)
-                        .padding(.leading, 12)
-                        .coachButtonLayer(9_500)
-                        .zIndex(9_500)
+            } else {
+                commandBar
+                    .coachChromeLayer()
+                studioMenu
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                    .coachChromeLayer()
+                ZStack(alignment: .topLeading) {
+                    arrangementWorkspace
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .zIndex(0)
+                    if showPageMenu {
+                        Color.black.opacity(0.001)
+                            .ignoresSafeArea()
+                            .contentShape(Rectangle())
+                            .onTapGesture { showPageMenu = false }
+                            .zIndex(9_000)
+                        RMPadMenuPanel { showPageMenu = false }
+                            .padding(.top, 8)
+                            .padding(.leading, 12)
+                            .coachButtonLayer(9_500)
+                            .zIndex(9_500)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -868,15 +875,8 @@ struct StudioDeck: View {
         VStack(spacing: 0) {
             // Toolbar chrome — never under file-drop / lane overlays.
             VStack(spacing: 0) {
-                // Section chips only — Upload / Section / tools moved to studioMenu above.
+                // Section cards — clip/track menus live on the track row, not here.
                 ArrangementSignatureBar()
-                if let clipMenuID, let hit = clipMenuTarget(clipMenuID) {
-                    clipActionBar(track: hit.0, clip: hit.1)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
             }
 
             ScrollView(.vertical, showsIndicators: true) {
@@ -1570,7 +1570,14 @@ struct StudioDeck: View {
             renameDraft: $renameDraft,
             nameFocused: $laneNameFocused,
             onCommitName: { finishRename(track.id) },
-            onStartRename: { beginLaneRename(track) }
+            onStartRename: { beginLaneRename(track) },
+            onOpenTrackMenu: {
+                store.releaseControl()
+                store.selectedClipId = nil
+                clipMenuID = nil
+                store.pickTrack(track.id)
+                trackMenuID = track.id
+            }
         )
         .padding(.leading, track.parentId == nil ? 4 : 18)
         .padding(.trailing, 4)
@@ -1581,6 +1588,8 @@ struct StudioDeck: View {
 
     private func beginLaneRename(_ track: DawTrack) {
         if let id = renamingID, id != track.id { finishRename(id) }
+        trackMenuID = nil
+        clipMenuID = nil
         store.pickTrack(track.id)
         renameDraft = track.name
         renamingID = track.id
@@ -1588,42 +1597,62 @@ struct StudioDeck: View {
     }
 
     private func laneLabel(_ track: DawTrack) -> some View {
-        VStack(spacing: 0) {
-            laneCard(track)
-            if track.showAutomation {
-                HStack(spacing: 6) {
-                    Image(systemName: store.automationKind.symbol)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color.coachSky)
-                    Text(store.automationKind == .effect ? "\(store.automationKind.rawValue) · \(track.automationFX.rawValue)" : store.automationKind.rawValue)
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.72))
-                    Spacer(minLength: 0)
-                    TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
-                        Text(automationReadout(track))
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.coachSky)
-                    }
+        ZStack(alignment: .topLeading) {
+            // Empty-area select only — never covers A/M/S/R, knobs, or faders.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    store.releaseControl()
+                    openTrackEditor(track)
                 }
-                .padding(.horizontal, 10)
-                .frame(width: laneLabelWidth, height: automationLaneHeight, alignment: .leading)
-                .background(Color.coachSky.opacity(0.08))
+                .onTapGesture {
+                    store.releaseControl()
+                    store.selectedClipId = nil
+                    clipMenuID = nil
+                    store.pickTrack(track.id)
+                    trackMenuID = track.id
+                }
+
+            VStack(spacing: 0) {
+                laneCard(track)
+                if track.showAutomation {
+                    HStack(spacing: 6) {
+                        Image(systemName: store.automationKind.symbol)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.coachSky)
+                        Text(store.automationKind == .effect ? "\(store.automationKind.rawValue) · \(track.automationFX.rawValue)" : store.automationKind.rawValue)
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.72))
+                        Spacer(minLength: 0)
+                        TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { _ in
+                            Text(automationReadout(track))
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color.coachSky)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: laneLabelWidth, height: automationLaneHeight, alignment: .leading)
+                    .background(Color.coachSky.opacity(0.08))
+                }
+            }
+            .allowsHitTesting(true)
+
+            if trackMenuID == track.id, clipMenuID == nil {
+                trackActionBar(track: track)
+                    .padding(.top, 6)
+                    .padding(.leading, 12)
+                    .coachButtonLayer(8_000)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else if let clipMenuID, let hit = clipMenuTarget(clipMenuID), hit.0.id == track.id {
+                clipActionBar(track: hit.0, clip: hit.1)
+                    .padding(.top, 6)
+                    .padding(.leading, 12)
+                    .coachButtonLayer(8_000)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
         .frame(width: laneLabelWidth, height: trackStackHeight(track), alignment: .top)
-        .contentShape(Rectangle())
         .background(store.arrangeSelection.contains(track.id) ? Color.coachAmber.opacity(0.14) : (store.selectedTrackId == track.id ? Color.white.opacity(0.06) : Color.clear))
-        .macLaneHit(
-            onClick: {
-                store.releaseControl()
-                store.selectedClipId = nil
-                store.pickTrack(track.id)
-            },
-            onDoubleClick: {
-                store.releaseControl()
-                openTrackEditor(track)
-            }
-        )
         .overlay(alignment: .trailing) {
             if store.arrangeTool == .move, track.id != "trk-master" {
                 HStack(spacing: 2) {
@@ -1631,28 +1660,17 @@ struct StudioDeck: View {
                         Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold)).frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
+                    .coachButtonLayer(3_000)
                     Button { store.moveTrack(track.id, up: false) } label: {
                         Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold)).frame(width: 22, height: 22)
                     }
                     .buttonStyle(.plain)
+                    .coachButtonLayer(3_000)
                 }
                 .foregroundStyle(Color.coachAmber)
                 .padding(.trailing, 4)
             }
         }
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded {
-                store.releaseControl()
-                openTrackEditor(track)
-            }
-        )
-        .highPriorityGesture(
-            TapGesture().onEnded {
-                store.releaseControl()
-                store.selectedClipId = nil
-                store.pickTrack(track.id)
-            }
-        )
         .contextMenu {
             Button("Edit") { store.noteEditTrackID = track.id }
             Button("Open Mini Editor") { openTrackEditor(track) }
@@ -1672,6 +1690,32 @@ struct StudioDeck: View {
                 Button("Delete Track", role: .destructive) { store.deleteTrack(track.id) }
             }
         }
+    }
+
+    private func trackActionBar(track: DawTrack) -> some View {
+        HStack(spacing: 6) {
+            clipAction("Delete", "trash") {
+                if track.id != "trk-master" {
+                    store.deleteTrack(track.id)
+                }
+                trackMenuID = nil
+            }
+            clipAction(track.mute ? "Muted" : "Mute", "speaker.slash") {
+                store.toggleArrangementMute(track.id)
+            }
+            Button {
+                trackMenuID = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .padding(6)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
     }
 
     private func automationReadout(_ track: DawTrack) -> String {
@@ -1738,7 +1782,10 @@ struct StudioDeck: View {
                         .padding(.vertical, 6)
                 }
             }
-            Button { clipMenuID = nil } label: {
+            Button {
+                clipMenuID = nil
+                trackMenuID = nil
+            } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .padding(6)
@@ -1795,12 +1842,14 @@ struct StudioDeck: View {
                     ) {
                         store.selectedTrackId = track.id
                         store.selectedClipId = clip.id
+                        trackMenuID = nil
                         clipMenuID = clip.id
                     } onMove: { start in
                         store.moveClip(trackID: track.id, clipID: clip.id, startBar: start)
                     } onHold: {
                         store.selectedTrackId = track.id
                         store.selectedClipId = clip.id
+                        trackMenuID = nil
                         clipMenuID = clip.id
                     } onResize: { length in
                         store.resizeClip(trackID: track.id, clipID: clip.id, lenBars: length)
@@ -1816,6 +1865,7 @@ struct StudioDeck: View {
                         store.selectedTrackId = track.id
                         store.selectedClipId = clip.id
                         store.selectedNoteId = noteID
+                        trackMenuID = nil
                         clipMenuID = clip.id
                     } onMoveNote: { noteID, start in
                         store.moveNote(trackID: track.id, clipID: clip.id, noteID: noteID, startBar: start)
@@ -1886,138 +1936,13 @@ struct StudioDeck: View {
     }
 
     private var tuner: some View {
-        TimelineView(.periodic(from: .now, by: 1.0 / 12.0)) { _ in
-            tunerBody
-        }
-        .onAppear {
-            if liveVocals.contains(where: { $0.id == store.selectedTrackId }) {
-                store.applyTune(to: store.selectedTrackId)
-            }
-        }
-    }
-
-    private var tunerBody: some View {
-        @Bindable var store = store
-        let target = store.meter.hz > 55
-            ? PitchMath.corrected(hz: store.meter.hz, root: store.tuneKey, scale: store.tuneScale, retuneMs: store.retuneMs, formant: store.formant)
-            : 0
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("TRACKS")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.45))
-            if liveVocals.isEmpty {
-                Text("No live vocal tracks")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.55))
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(liveVocals) { track in
-                            Button {
-                                store.pickTrack(track.id)
-                                store.applyTune(to: track.id)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(track.name)
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .lineLimit(1)
-                                    Text(track.tuned ? "Autotune" : "Vocal")
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(track.tuned ? Color.coachRose : .white.opacity(0.45))
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(store.selectedTrackId == track.id ? Color.coachRose.opacity(0.18) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(store.selectedTrackId == track.id ? Color.coachRose.opacity(0.8) : Color.white.opacity(0.08), lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+        RMC136CAutoTuneView()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear {
+                if liveVocals.contains(where: { $0.id == store.selectedTrackId }) {
+                    store.applyTune(to: store.selectedTrackId)
                 }
             }
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("KEY")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.45))
-                        Picker("Key", selection: $store.tuneKey) {
-                            ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
-                        }
-                        .labelsHidden()
-                    }
-                    HStack {
-                        Text("NOTE")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.45))
-                        Text(store.meter.hz > 55 ? PitchMath.noteName(store.meter.hz) : store.tuneKey)
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.coachRose)
-                        Text(store.tuneScale)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
-                    }
-                }
-                StrengthKnob(value: store.tuneStrength) { store.tuneStrength = $0 }
-                Spacer(minLength: 0)
-            }
-            HStack {
-                Button("AUv3") { store.pitchMode = .auv3 }
-                    .buttonStyle(ChipStyle(on: store.pitchMode == .auv3, tint: .coachRose))
-                Button("Scale DSP") { store.pitchMode = .native }
-                    .buttonStyle(ChipStyle(on: store.pitchMode == .native, tint: .coachSky))
-                Spacer()
-                Button("Swift") { store.showXcode = true }
-                    .buttonStyle(ChipStyle(on: false, tint: .coachSky))
-            }
-            if liveVocals.isEmpty == false {
-                HardwareCard(stroke: .coachSky.opacity(0.4)) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(store.meter.hz > 55 ? String(format: "IN  %.1f Hz", store.meter.hz) : "IN  —")
-                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                        Text(target > 55 ? String(format: "OUT %.1f Hz  %@ %@", target, store.tuneKey, store.tuneScale) : "Arm the mic to read pitch")
-                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(Color.coachMint)
-                        Waveform(seed: "pitch-\(Int(store.meter.hz))", color: .coachSky).frame(height: 28)
-                    }
-                }
-                HStack {
-                    Text("RETUNE \(store.retuneMs) ms")
-                    SSLSlider(value: Binding(get: { Double(store.retuneMs) }, set: { store.retuneMs = Int($0) }), range: 0...100, tint: .coachRose)
-                }
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                HStack {
-                    Text("FORMANT \(store.formant) st")
-                    SSLSlider(value: Binding(get: { Double(store.formant) }, set: { store.formant = Int($0) }), range: -6...6, step: 1, tint: .coachSky)
-                }
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                HStack {
-                    Picker("Key", selection: $store.tuneKey) {
-                        ForEach(CoachCatalog.roots, id: \.self, content: Text.init)
-                    }
-                    Picker("Scale", selection: $store.tuneScale) {
-                        ForEach(CoachCatalog.scales, id: \.self, content: Text.init)
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("PLATE \(Int(store.reverb))%")
-                        .foregroundStyle(.purple)
-                    SSLSlider(value: $store.reverb, range: 0...100, tint: .purple)
-                }
-                .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                HStack {
-                    Text(CoachCatalog.cypher[store.cypherIndex])
-                        .font(.caption)
-                        .lineLimit(2)
-                    Button("Next") { store.cypherIndex = (store.cypherIndex + 1) % CoachCatalog.cypher.count }
-                        .buttonStyle(ChipStyle(on: false, tint: .coachAmber))
-                }
-            }
-            .padding(10)
-            .background(Color.coachInset, in: RoundedRectangle(cornerRadius: 12))
-        }
     }
 
     private var lyrics: some View {
@@ -3777,21 +3702,39 @@ struct SongSectionLane: View {
                         store.deleteSongSection(mark.id)
                     }
                 } label: {
-                    Text(mark.name)
-                        .font(.system(size: 8, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.black)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .padding(.horizontal, 4)
-                        .frame(width: max(36, CGFloat(mark.lengthBars) * barWidth - 2), height: 14, alignment: .leading)
-                        .background(Color(hex: mark.colorHex), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(mark.name)
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text("\(mark.lengthBars) bars")
+                            .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(width: max(72, CGFloat(mark.lengthBars) * barWidth - 4), height: 40, alignment: .leading)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(hex: mark.colorHex).opacity(0.95), Color(hex: mark.colorHex).opacity(0.55)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                    )
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .coachButtonLayer(2_000)
                 .offset(x: CGFloat(mark.startBar - originBar) * barWidth)
             }
         }
-        .frame(width: max(barWidth, CGFloat(max(bars, 1)) * barWidth), height: 16, alignment: .leading)
+        .frame(width: max(barWidth, CGFloat(max(bars, 1)) * barWidth), height: 44, alignment: .leading)
         .allowsHitTesting(store.songSections.isEmpty == false)
     }
 }

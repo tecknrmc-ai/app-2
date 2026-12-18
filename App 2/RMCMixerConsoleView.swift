@@ -248,37 +248,73 @@ struct LiveHDStripHost: View {
     }
 }
 
-/// Section chips only. Upload / Section / tools live in `StudioDeck.studioMenu`
-/// so this bar cannot freeze or cover the timeline with overlays.
+/// Section chips — full-width card strip matching track cards on iOS.
+/// Upload / Section / tools live in `StudioDeck.studioMenu`.
 struct ArrangementSignatureBar: View {
     @Environment(CoachStore.self) private var store
     var onUpload: () -> Void = {}
 
     var body: some View {
-        let sync = store.sync
-        return HStack(spacing: 6) {
-            if sync.sections.isEmpty {
-                Text("SECTIONS")
-                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.35))
+        let marks = store.songSections.isEmpty == false ? store.songSections : store.sync.sections.map {
+            SongMark(id: $0.id, name: $0.name, startBar: Int($0.startBar), lengthBars: Int($0.lengthBars), colorHex: "A855F7")
+        }
+        return Group {
+            if marks.isEmpty {
+                HStack {
+                    Text("SECTIONS")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.4))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             } else {
-                ForEach(sync.sections) { section in
-                    Text("\(section.name) · \(Int(section.lengthBars))")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(RMCTheme.violet.opacity(0.25), in: Capsule())
-                        .help("\(section.name) · bar \(Int(section.startBar)) · \(section.transition)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(marks) { section in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(section.name.uppercased())
+                                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text("\(section.lengthBars) bars · @\(section.startBar)")
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.65))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minWidth: 96, minHeight: 44, alignment: .leading)
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(hex: section.colorHex).opacity(0.45), Color(hex: "1A1D24")],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color(hex: section.colorHex).opacity(0.75), lineWidth: 1.2)
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
-        .background(Color(red: 22/255, green: 28/255, blue: 38/255).opacity(0.55))
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [Color(hex: "1A1D24"), Color(hex: "14161B")],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .overlay(Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1), alignment: .bottom)
-        .allowsHitTesting(false)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
     }
 }
 

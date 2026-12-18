@@ -282,18 +282,18 @@ enum ConsoleTheme {
     static let magenta = Color(consoleHex: 0xA855F7)
     static let indigo = Color(consoleHex: 0x6366F1)
 
-    /// SSL-style strip width — roomy enough to read, not oversized.
+    /// SSL-style strip width (~20% wider than the prior mid size).
     #if os(iOS)
-    static let channelWidth: CGFloat = 142
-    static let masterWidth: CGFloat = 142
-    static let sideChannelWidth: CGFloat = 100
+    static let channelWidth: CGFloat = 170
+    static let masterWidth: CGFloat = 170
+    static let sideChannelWidth: CGFloat = 120
     #else
-    static let channelWidth: CGFloat = 176
-    static let masterWidth: CGFloat = 176
+    static let channelWidth: CGFloat = 211
+    static let masterWidth: CGFloat = 211
     /// Studio home Channel chrome beside arrangement (narrower than mixer strips).
-    static let sideChannelWidth: CGFloat = 112
+    static let sideChannelWidth: CGFloat = 134
     #endif
-    static let stripSpacing: CGFloat = 4
+    static let stripSpacing: CGFloat = 5
 
     /// Dense modules only on short columns (phones / split mixer).
     static func stripCompact(forHeight height: CGFloat) -> Bool {

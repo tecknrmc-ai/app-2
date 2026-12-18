@@ -1426,21 +1426,30 @@ struct ArrangementTrackCardView: View {
     var nameFocused: FocusState<Bool>.Binding
     var onCommitName: () -> Void
     var onStartRename: () -> Void
+    /// Opens the Delete / Mute popup anchored on this track.
+    var onOpenTrackMenu: (() -> Void)? = nil
     @Environment(CoachStore.self) private var store
 
     var body: some View {
         HStack(spacing: 6) {
-            TrackColorPill(color: track.color, height: 48)
+            HardwareClick {
+                store.pickTrack(track.id)
+                onOpenTrackMenu?()
+            } label: {
+                TrackColorPill(color: track.color, height: 48)
+            }
             VStack(spacing: 2) {
                 HStack(spacing: 3) {
                     nameField
                     actionRow
+                        .coachButtonLayer(3_000)
                     if track.id == "trk-rmpad" {
                         Button { store.openPadGroupMixer() } label: {
                             TrackColorPill(color: Color(hex: "FFB81C"), width: 6, height: 26)
                         }
                         .buttonStyle(.plain)
                         .help("Opens the RMPad pad mixer. Those pads feed this track.")
+                        .coachButtonLayer(3_000)
                     }
                     HStack(spacing: 2) {
                         MetallicArcKnob(pan: track.pan, color: track.color) { value in
@@ -1452,6 +1461,7 @@ struct ArrangementTrackCardView: View {
                             .foregroundStyle(Color.coachSky)
                             .frame(width: 28, alignment: .leading)
                     }
+                    .coachFaderLayer()
                 }
                 HStack(spacing: 4) {
                     ArrangementFaderBay(db: track.faderDb, meterTrackID: track.id) { value in
@@ -1459,12 +1469,14 @@ struct ArrangementTrackCardView: View {
                         store.updateTrack(track.id) { $0.faderDb = value }
                     }
                     .frame(height: 18)
+                    .coachFaderLayer()
                     Text(CoachFormat.db(track.faderDb))
                         .font(.system(size: 8, weight: .bold, design: .monospaced))
                         .foregroundStyle(track.faderDb == 0 ? Color.coachMint : .white)
                         .frame(width: 36, alignment: .trailing)
                     autoMenu
                         .frame(width: 44, height: 16)
+                        .coachButtonLayer(3_000)
                 }
             }
         }
@@ -1534,7 +1546,11 @@ struct ArrangementTrackCardView: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture(perform: onStartRename)
+                .onTapGesture(count: 2, perform: onStartRename)
+                .onTapGesture {
+                    store.pickTrack(track.id)
+                    onOpenTrackMenu?()
+                }
         }
     }
 
