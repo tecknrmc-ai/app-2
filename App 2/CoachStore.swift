@@ -245,6 +245,22 @@ final class CoachStore {
     var tuneTenorRange = false
     /// Scale-lock pitch classes from the AutoTune piano strip.
     var tuneLockedKeys: Set<Int> = [1, 3, 4, 6, 8, 9, 11]
+    /// Antares-style tracking sensitivity (0–100).
+    var tuneTracking = 40.0
+    /// Input type: Soprano / Alto / Tenor / Bass / Instrumental.
+    var tuneInputType = "Alto"
+    var tuneAutoKey = false
+    /// true = Auto Mode, false = Graph Mode.
+    var tuneAutoMode = true
+    var tuneHarmony = false
+    var tuneTranspose = 0
+    var tuneDetune = 0.0
+    /// Wet/dry mix of correction (0–100).
+    var tuneMix = 100.0
+    var tuneHold = false
+    var tuneBypass = false
+    var tunePresetIndex = 0
+    var tuneShowAdvanced = false
     var pendingKind: TrackKind = .vocal
     var pendingStereo = false
     var canUndo: Bool { !undoStack.isEmpty }
@@ -4565,25 +4581,41 @@ final class CoachStore {
                 lockedKeys: tuneLockedKeys.isEmpty ? nil : tuneLockedKeys
             )
             : 0
-        pushPitchTrail(raw: sample.hz, corrected: target)
+        // Auto-Key: nudge root toward the strongest live pitch class.
+        if tuneAutoKey, sample.hz > 55 {
+            let pc = PitchMath.noteName(sample.hz).replacingOccurrences(of: "[0-9]", with: "", options: .regularExpression)
+            if CoachCatalog.roots.contains(pc) { tuneKey = pc }
+        }
+        var correctedTarget = target
+        if tuneTranspose != 0, correctedTarget > 55 {
+            correctedTarget *= pow(2.0, Double(tuneTranspose) / 12.0)
+        }
+        if abs(tuneDetune) > 0.01, correctedTarget > 55 {
+            correctedTarget *= pow(2.0, tuneDetune / 1200.0)
+        }
+        pushPitchTrail(raw: sample.hz, corrected: correctedTarget)
         let responseBoost = 0.55 + (speedResponse / 100.0) * 1.2
-        let effectiveRetune = max(1, Int((Double(retuneMs) / responseBoost).rounded()))
+        let trackBoost = 0.7 + (tuneTracking / 100.0) * 0.9
+        let effectiveRetune = max(1, Int((Double(retuneMs) / (responseBoost * trackBoost)).rounded()))
+        let rangeTenor = tuneInputType == "Tenor" || tuneInputType == "Bass" || tuneTenorRange
+        let leadTrack = tuneInputType == "Soprano" || tuneLeadTracking
+        let mixAmt = max(0, min(1, tuneMix / 100))
         audio.chasePitch(
             sourceHz: sample.hz,
-            targetHz: target,
+            targetHz: correctedTarget,
             retuneMs: effectiveRetune,
             formant: formant,
             reverb: reverb,
-            enabled: tuneOn && tuneTargetArmed && (monitorOn || isRecording),
+            enabled: tuneOn && !tuneBypass && tuneTargetArmed && (monitorOn || isRecording),
             monitor: monitorOn || isRecording,
-            strength: tuneStrength / 100,
+            strength: (tuneStrength / 100) * mixAmt,
             flexTune: flexTune,
             humanize: humanize,
             vibrato: vibrato,
             pitchDrift: pitchDrift,
             modern: tuneModern,
-            leadTracking: tuneLeadTracking,
-            tenorRange: tuneTenorRange
+            leadTracking: leadTrack,
+            tenorRange: rangeTenor
         )
         audio.setMonitorGain(drive: drive, pad: padOn, open: monitorOn || isRecording)
         let now = Date().timeIntervalSince1970

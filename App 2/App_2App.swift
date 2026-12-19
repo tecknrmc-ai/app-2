@@ -49,7 +49,7 @@ struct App_2App: App {
         toolScene("Tune", id: "tune", width: 460, height: 560, minWidth: 420, minHeight: 480) {
             TuneDetachedWindow()
         }
-        toolScene("AutoTune", id: "autotune-full", width: 1280, height: 820, minWidth: 980, minHeight: 640) {
+        toolScene("AutoTune", id: "autotune-full", width: 1320, height: 860, minWidth: 1020, minHeight: 680) {
             AutoTuneFullWindow()
         }
         toolScene("FX", id: "fx", width: 480, height: 620, minWidth: 420, minHeight: 480) {
@@ -347,52 +347,55 @@ struct TuneDetachedWindow: View {
     }
 }
 
-/// Full-window AutoTune (File menu) — same RMC136C page as the studio Tune tab.
+/// Full-window AutoTune (File menu) — dedicated space, no overlapping chrome.
 struct AutoTuneFullWindow: View {
     @Environment(CoachStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("RMC136C AutoTune")
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.coachAmber)
+            HStack(spacing: 10) {
+                Text("AutoTune Window")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
                 Spacer(minLength: 0)
                 Button {
                     store.subview = .auv3
                     store.sessionOpen = true
                 } label: {
-                    Text("Open in Studio")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.black.opacity(0.9))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.coachAmber, in: Capsule())
+                    Text("Show in Studio")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.1), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                Button {
-                    dismiss()
-                } label: {
+                Button(action: { dismiss() }) {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
                 }
                 .buttonStyle(.plain)
+                .help("Close AutoTune window")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color(red: 0.06, green: 0.07, blue: 0.09))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color(red: 0.05, green: 0.055, blue: 0.07))
+            .overlay(Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1), alignment: .bottom)
 
             RMC136CAutoTuneView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background(Color(red: 0.07, green: 0.08, blue: 0.11).ignoresSafeArea())
         .onAppear {
             store.tuneOn = true
+            store.tuneBypass = false
             if let vocal = store.tracks.first(where: { $0.kind == .vocal && $0.id != "trk-master" }) {
                 store.applyTune(to: vocal.id)
+                store.selectedTrackId = vocal.id
             }
         }
     }
